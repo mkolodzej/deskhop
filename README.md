@@ -23,6 +23,8 @@ For the full walkthrough (hardware/clone caveats, Mermaid wiring diagram, Linux/
 
 ### 1. Direct-Wired Pinout Summary
 
+![DeskHop Direct-Wire Board-to-Board Harness](docs/wiring-harness.svg)
+
 | Wire | Board A (`OUTPUT_A`) | Board B (`OUTPUT_B`) | Signal |
 | --- | --- | --- | --- |
 | **W1** | Pin 21 (`GP16`, TX) | Pin 17 (`GP13`, RX) | `UART0` A → B (`3,000,000` baud) |
@@ -70,6 +72,9 @@ picotool load -v -x build/deskhop.uf2
 ---
 
 ## Original Upstream DeskHop README
+
+> [!NOTE]
+> The sections below are preserved from upstream [`hrvach/deskhop`](https://github.com/hrvach/deskhop) for background, PCB v1.1, and 3D-printed case reference. Remember: stock upstream `.uf2` releases and isolator schematics do **not** match this fork's direct-wire pinout — follow the **[Getting Started guide](docs/GETTING-STARTED.md)** above when building or flashing this fork.
 
 Did you ever notice how, in the crazy world of tech, there's always that one quirky little project trying to solve a problem so niche that its only competitors might be a left-handed screwdriver and a self-hiding alarm clock?
 

@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-label="Direct-wired DeskHop dual-RP2040 board-to-board harness">
+  <style>
+  text { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  .bg { fill: #ffffff; stroke: #d9ddd6; stroke-width: 1.5; }
+  .t { fill: #1b1e1c; font-size: 11.5px; }
+  .t-m { fill: #59625c; font-size: 11px; }
+  .t-d { fill: #b4231b; font-size: 11.5px; font-weight: 600; }
+  .t-h { fill: #1b1e1c; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15.5px; font-weight: 600; }
+  .t-part { fill: #1b1e1c; font-size: 9.5px; }
+  .t-silk-xs { fill: #eef4ec; font-size: 9px; opacity: .94; }
+  .box { fill: #f7f8f5; stroke: #8c948e; stroke-width: 1.5; }
+  .mask { fill: #1f5b3b; stroke: #123d27; stroke-width: 1.5; }
+  .chip { fill: #1a1c1b; }
+  .metal { fill: #c3c7c9; stroke: #8d9295; stroke-width: 1; }
+  .pad { fill: #d0a64b; }
+  .pad-hl { fill: #ffd23f; stroke: #123d27; stroke-width: 1; }
+  .ring-d { fill: none; stroke: #b4231b; stroke-width: 2.5; }
+  .bridge { fill: #1b1e1c; stroke: #1b1e1c; stroke-width: 1; }
+  .cable { stroke: #7b837e; stroke-width: 6; stroke-linecap: round; }
+  .halo { fill: none; stroke: #ffffff; stroke-width: 9; stroke-linejoin: round; }
+  .w { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .part { fill: #ffffff; stroke-width: 2; }
+  .ab { stroke: #c25f00; } .ba { stroke: #1c5fc4; } .gnd { stroke: #1b1e1c; }
+  .vbus { stroke: #c62f26; } .dp { stroke: #16824a; } .dm { stroke: #6e7771; }
+  .f-ab { fill: #c25f00; } .f-ba { fill: #1c5fc4; } .f-vbus { fill: #c62f26; }
+  .sym { fill: none; stroke: #1b1e1c; stroke-width: 2; stroke-linecap: round; }
+  .nc { fill: none; stroke: #59625c; stroke-width: 2; stroke-linecap: round; }
+</style>
+  <rect class="bg" x="1" y="1" width="998" height="598" rx="10"/>
+  <rect class="box" x="220" y="16" width="170" height="50" rx="6"/>
+  <text class="t-h" x="305.0" y="39.0" text-anchor="middle">PC A</text>
+  <text class="t-m" x="305.0" y="55.0" text-anchor="middle">USB data cable to Board A</text>
+  <line class="cable" x1="305.0" y1="66" x2="305.0" y2="160"/>
+  <rect class="box" x="610" y="16" width="170" height="50" rx="6"/>
+  <text class="t-h" x="695.0" y="39.0" text-anchor="middle">PC B</text>
+  <text class="t-m" x="695.0" y="55.0" text-anchor="middle">USB data cable to Board B</text>
+  <line class="cable" x1="695.0" y1="66" x2="695.0" y2="160"/>
+  <rect class="mask" x="230" y="170" width="150" height="364" rx="8"/>
+  <rect class="metal" x="278.0" y="160" width="54" height="16" rx="3"/>
+  <circle class="pad" cx="240" cy="181" r="5"/>
+  <text class="t-silk-xs" x="250" y="184.2">1 GP0</text>
+  <circle class="pad" cx="240" cy="199" r="5"/>
+  <text class="t-silk-xs" x="250" y="202.2">2 GP1</text>
+  <rect class="pad-hl" x="235" y="212" width="10" height="10"/>
+  <text class="t-silk-xs" x="250" y="220.2">3 GND</text>
+  <circle class="pad-hl" cx="240" cy="235" r="5"/>
+  <text class="t-silk-xs" x="250" y="238.2">4 GP2</text>
+  <circle class="pad" cx="240" cy="253" r="5"/>
+  <text class="t-silk-xs" x="250" y="256.2">5 GP3</text>
+  <circle class="pad" cx="240" cy="271" r="5"/>
+  <text class="t-silk-xs" x="250" y="274.2">6 GP4</text>
+  <circle class="pad" cx="240" cy="289" r="5"/>
+  <text class="t-silk-xs" x="250" y="292.2">7 GP5</text>
+  <rect class="pad" x="235" y="302" width="10" height="10"/>
+  <text class="t-silk-xs" x="250" y="310.2">8 GND</text>
+  <circle class="pad" cx="240" cy="325" r="5"/>
+  <text class="t-silk-xs" x="250" y="328.2">9 GP6</text>
+  <circle class="pad" cx="240" cy="343" r="5"/>
+  <text class="t-silk-xs" x="250" y="346.2">10 GP7</text>
+  <circle class="pad" cx="240" cy="361" r="5"/>
+  <text class="t-silk-xs" x="250" y="364.2">11 GP8</text>
+  <circle class="pad" cx="240" cy="379" r="5"/>
+  <text class="t-silk-xs" x="250" y="382.2">12 GP9</text>
+  <rect class="pad" x="235" y="392" width="10" height="10"/>
+  <text class="t-silk-xs" x="250" y="400.2">13 GND</text>
+  <circle class="pad" cx="240" cy="415" r="5"/>
+  <text class="t-silk-xs" x="250" y="418.2">14 GP10</text>
+  <circle class="pad" cx="240" cy="433" r="5"/>
+  <text class="t-silk-xs" x="250" y="436.2">15 GP11</text>
+  <circle class="pad" cx="240" cy="451" r="5"/>
+  <text class="t-silk-xs" x="250" y="454.2">16 GP12</text>
+  <circle class="pad" cx="240" cy="469" r="5"/>
+  <text class="t-silk-xs" x="250" y="472.2">17 GP13</text>
+  <rect class="pad" x="235" y="482" width="10" height="10"/>
+  <text class="t-silk-xs" x="250" y="490.2">18 GND</text>
+  <circle class="pad" cx="240" cy="505" r="5"/>
+  <text class="t-silk-xs" x="250" y="508.2">19 GP14</text>
+  <circle class="pad" cx="240" cy="523" r="5"/>
+  <text class="t-silk-xs" x="250" y="526.2">20 GP15</text>
+  <circle class="pad-hl" cx="370" cy="523" r="5"/>
+  <text class="t-silk-xs" x="360" y="526.2" text-anchor="end">GP16 21</text>
+  <circle class="pad-hl" cx="370" cy="505" r="5"/>
+  <text class="t-silk-xs" x="360" y="508.2" text-anchor="end">GP17 22</text>
+  <rect class="pad-hl" x="365" y="482" width="10" height="10"/>
+  <text class="t-silk-xs" x="360" y="490.2" text-anchor="end">GND 23</text>
+  <circle class="pad" cx="370" cy="469" r="5"/>
+  <text class="t-silk-xs" x="360" y="472.2" text-anchor="end">GP18 24</text>
+  <circle class="pad" cx="370" cy="451" r="5"/>
+  <text class="t-silk-xs" x="360" y="454.2" text-anchor="end">GP19 25</text>
+  <circle class="pad" cx="370" cy="433" r="5"/>
+  <text class="t-silk-xs" x="360" y="436.2" text-anchor="end">GP20 26</text>
+  <circle class="pad" cx="370" cy="415" r="5"/>
+  <text class="t-silk-xs" x="360" y="418.2" text-anchor="end">GP21 27</text>
+  <rect class="pad" x="365" y="392" width="10" height="10"/>
+  <text class="t-silk-xs" x="360" y="400.2" text-anchor="end">GND 28</text>
+  <circle class="pad" cx="370" cy="379" r="5"/>
+  <text class="t-silk-xs" x="360" y="382.2" text-anchor="end">GP22 29</text>
+  <circle class="pad" cx="370" cy="361" r="5"/>
+  <text class="t-silk-xs" x="360" y="364.2" text-anchor="end">RUN 30</text>
+  <circle class="pad" cx="370" cy="343" r="5"/>
+  <text class="t-silk-xs" x="360" y="346.2" text-anchor="end">GP26 31</text>
+  <circle class="pad" cx="370" cy="325" r="5"/>
+  <text class="t-silk-xs" x="360" y="328.2" text-anchor="end">GP27 32</text>
+  <rect class="pad" x="365" y="302" width="10" height="10"/>
+  <text class="t-silk-xs" x="360" y="310.2" text-anchor="end">AGND 33</text>
+  <circle class="pad" cx="370" cy="289" r="5"/>
+  <text class="t-silk-xs" x="360" y="292.2" text-anchor="end">GP28 34</text>
+  <circle class="pad" cx="370" cy="271" r="5"/>
+  <text class="t-silk-xs" x="360" y="274.2" text-anchor="end">ADC_VREF 35</text>
+  <circle class="pad" cx="370" cy="253" r="5"/>
+  <circle class="ring-d" cx="370" cy="253" r="8.5"/>
+  <text class="t-silk-xs" x="360" y="256.2" text-anchor="end">3V3(OUT) 36</text>
+  <circle class="pad" cx="370" cy="235" r="5"/>
+  <text class="t-silk-xs" x="360" y="238.2" text-anchor="end">3V3_EN 37</text>
+  <rect class="pad" x="365" y="212" width="10" height="10"/>
+  <text class="t-silk-xs" x="360" y="220.2" text-anchor="end">GND 38</text>
+  <circle class="pad" cx="370" cy="199" r="5"/>
+  <circle class="ring-d" cx="370" cy="199" r="8.5"/>
+  <text class="t-silk-xs" x="360" y="202.2" text-anchor="end">VSYS 39</text>
+  <circle class="pad" cx="370" cy="181" r="5"/>
+  <circle class="ring-d" cx="370" cy="181" r="8.5"/>
+  <text class="t-silk-xs" x="360" y="184.2" text-anchor="end">VBUS 40</text>
+  <rect class="mask" x="620" y="170" width="150" height="364" rx="8"/>
+  <rect class="metal" x="668.0" y="160" width="54" height="16" rx="3"/>
+  <circle class="pad" cx="630" cy="181" r="5"/>
+  <text class="t-silk-xs" x="640" y="184.2">1 GP0</text>
+  <circle class="pad" cx="630" cy="199" r="5"/>
+  <text class="t-silk-xs" x="640" y="202.2">2 GP1</text>
+  <rect class="pad" x="625" y="212" width="10" height="10"/>
+  <text class="t-silk-xs" x="640" y="220.2">3 GND</text>
+  <circle class="pad" cx="630" cy="235" r="5"/>
+  <text class="t-silk-xs" x="640" y="238.2">4 GP2</text>
+  <circle class="pad" cx="630" cy="253" r="5"/>
+  <text class="t-silk-xs" x="640" y="256.2">5 GP3</text>
+  <circle class="pad" cx="630" cy="271" r="5"/>
+  <text class="t-silk-xs" x="640" y="274.2">6 GP4</text>
+  <circle class="pad" cx="630" cy="289" r="5"/>
+  <text class="t-silk-xs" x="640" y="292.2">7 GP5</text>
+  <rect class="pad" x="625" y="302" width="10" height="10"/>
+  <text class="t-silk-xs" x="640" y="310.2">8 GND</text>
+  <circle class="pad" cx="630" cy="325" r="5"/>
+  <text class="t-silk-xs" x="640" y="328.2">9 GP6</text>
+  <circle class="pad" cx="630" cy="343" r="5"/>
+  <text class="t-silk-xs" x="640" y="346.2">10 GP7</text>
+  <circle class="pad" cx="630" cy="361" r="5"/>
+  <text class="t-silk-xs" x="640" y="364.2">11 GP8</text>
+  <circle class="pad" cx="630" cy="379" r="5"/>
+  <text class="t-silk-xs" x="640" y="382.2">12 GP9</text>
+  <rect class="pad" x="625" y="392" width="10" height="10"/>
+  <text class="t-silk-xs" x="640" y="400.2">13 GND</text>
+  <circle class="pad" cx="630" cy="415" r="5"/>
+  <text class="t-silk-xs" x="640" y="418.2">14 GP10</text>
+  <circle class="pad" cx="630" cy="433" r="5"/>
+  <text class="t-silk-xs" x="640" y="436.2">15 GP11</text>
+  <circle class="pad-hl" cx="630" cy="451" r="5"/>
+  <text class="t-silk-xs" x="640" y="454.2">16 GP12</text>
+  <circle class="pad-hl" cx="630" cy="469" r="5"/>
+  <text class="t-silk-xs" x="640" y="472.2">17 GP13</text>
+  <rect class="pad-hl" x="625" y="482" width="10" height="10"/>
+  <text class="t-silk-xs" x="640" y="490.2">18 GND</text>
+  <circle class="pad" cx="630" cy="505" r="5"/>
+  <text class="t-silk-xs" x="640" y="508.2">19 GP14</text>
+  <circle class="pad" cx="630" cy="523" r="5"/>
+  <text class="t-silk-xs" x="640" y="526.2">20 GP15</text>
+  <circle class="pad" cx="760" cy="523" r="5"/>
+  <text class="t-silk-xs" x="750" y="526.2" text-anchor="end">GP16 21</text>
+  <circle class="pad" cx="760" cy="505" r="5"/>
+  <text class="t-silk-xs" x="750" y="508.2" text-anchor="end">GP17 22</text>
+  <rect class="pad" x="755" y="482" width="10" height="10"/>
+  <text class="t-silk-xs" x="750" y="490.2" text-anchor="end">GND 23</text>
+  <circle class="pad" cx="760" cy="469" r="5"/>
+  <text class="t-silk-xs" x="750" y="472.2" text-anchor="end">GP18 24</text>
+  <circle class="pad" cx="760" cy="451" r="5"/>
+  <text class="t-silk-xs" x="750" y="454.2" text-anchor="end">GP19 25</text>
+  <circle class="pad" cx="760" cy="433" r="5"/>
+  <text class="t-silk-xs" x="750" y="436.2" text-anchor="end">GP20 26</text>
+  <circle class="pad" cx="760" cy="415" r="5"/>
+  <text class="t-silk-xs" x="750" y="418.2" text-anchor="end">GP21 27</text>
+  <rect class="pad" x="755" y="392" width="10" height="10"/>
+  <text class="t-silk-xs" x="750" y="400.2" text-anchor="end">GND 28</text>
+  <circle class="pad" cx="760" cy="379" r="5"/>
+  <text class="t-silk-xs" x="750" y="382.2" text-anchor="end">GP22 29</text>
+  <circle class="pad" cx="760" cy="361" r="5"/>
+  <text class="t-silk-xs" x="750" y="364.2" text-anchor="end">RUN 30</text>
+  <circle class="pad" cx="760" cy="343" r="5"/>
+  <text class="t-silk-xs" x="750" y="346.2" text-anchor="end">GP26 31</text>
+  <circle class="pad" cx="760" cy="325" r="5"/>
+  <text class="t-silk-xs" x="750" y="328.2" text-anchor="end">GP27 32</text>
+  <rect class="pad" x="755" y="302" width="10" height="10"/>
+  <text class="t-silk-xs" x="750" y="310.2" text-anchor="end">AGND 33</text>
+  <circle class="pad" cx="760" cy="289" r="5"/>
+  <text class="t-silk-xs" x="750" y="292.2" text-anchor="end">GP28 34</text>
+  <circle class="pad" cx="760" cy="271" r="5"/>
+  <text class="t-silk-xs" x="750" y="274.2" text-anchor="end">ADC_VREF 35</text>
+  <circle class="pad" cx="760" cy="253" r="5"/>
+  <circle class="ring-d" cx="760" cy="253" r="8.5"/>
+  <text class="t-silk-xs" x="750" y="256.2" text-anchor="end">3V3(OUT) 36</text>
+  <circle class="pad" cx="760" cy="235" r="5"/>
+  <text class="t-silk-xs" x="750" y="238.2" text-anchor="end">3V3_EN 37</text>
+  <rect class="pad" x="755" y="212" width="10" height="10"/>
+  <text class="t-silk-xs" x="750" y="220.2" text-anchor="end">GND 38</text>
+  <circle class="pad" cx="760" cy="199" r="5"/>
+  <circle class="ring-d" cx="760" cy="199" r="8.5"/>
+  <text class="t-silk-xs" x="750" y="202.2" text-anchor="end">VSYS 39</text>
+  <circle class="pad" cx="760" cy="181" r="5"/>
+  <circle class="ring-d" cx="760" cy="181" r="8.5"/>
+  <text class="t-silk-xs" x="750" y="184.2" text-anchor="end">VBUS 40</text>
+  <path class="halo" d="M375 487 H625"/><path class="w gnd" d="M375 487 H625"/>
+  <path class="halo" d="M625 451 H520 V505 H384"/><path class="w ba" d="M625 451 H520 V505 H384"/>
+  <polygon class="f-ba" points="385,499.5 374,505 385,510.5"/>
+  <path class="halo" d="M375 523 H480 V469 H616"/><path class="w ab" d="M375 523 H480 V469 H616"/>
+  <polygon class="f-ab" points="615,463.5 626,469 615,474.5"/>
+  <rect class="bridge" x="234" y="211" width="12" height="30" rx="6"/>
+  <rect class="pad-hl" x="235" y="212" width="10" height="10"/><circle class="pad-hl" cx="240" cy="235" r="5"/>
+  <text class="t" x="224" y="252" text-anchor="end">S1</text>
+  <path class="nc" d="M608 231 L616 239 M616 231 L608 239"/>
+  <text class="t-m" x="603" y="239" text-anchor="end">open</text>
+  <text class="t-d" x="392" y="192">never link to Board B</text>
+  <text class="t-m" x="392" y="207">pins 36 · 39 · 40</text>
+  <text class="t-d" x="782" y="192">never link to Board A</text>
+  <text class="t-m" x="782" y="207">pins 36 · 39 · 40</text>
+  <text class="t" x="394" y="256">UART0 · 3,000,000 baud · 8N1</text>
+  <line class="w ab" x1="394" y1="278" x2="414" y2="278"/>
+  <text class="t" x="422" y="282">W1  A21 GP16 → B17 GP13</text>
+  <line class="w ba" x1="394" y1="298" x2="414" y2="298"/>
+  <text class="t" x="422" y="302">W2  B16 GP12 → A22 GP17</text>
+  <line class="w gnd" x1="394" y1="318" x2="414" y2="318"/>
+  <text class="t" x="422" y="322">W3  A23 GND ↔ B18 GND</text>
+  <line class="w gnd" x1="394" y1="338" x2="414" y2="338"/>
+  <text class="t" x="422" y="342">S1  A4 GP2 → A3 GND</text>
+  <text class="t-m" x="394" y="366">Rs (opt): 100–220 Ω at TX</text>
+  <text class="t-m" x="394" y="394">yellow pad = wired here</text>
+  <text class="t-m" x="394" y="409">red ring = power (36·39·40)</text>
+  <text class="t-h" x="305.0" y="562" text-anchor="middle">Board A · OUTPUT_A</text>
+  <text class="t-m" x="305.0" y="580" text-anchor="middle">GP16 TX / GP17 RX · GP2→GND · Keyboard side</text>
+  <text class="t-h" x="695.0" y="562" text-anchor="middle">Board B · OUTPUT_B</text>
+  <text class="t-m" x="695.0" y="580" text-anchor="middle">GP12 TX / GP13 RX · GP2 open · Mouse side</text>
+</svg>

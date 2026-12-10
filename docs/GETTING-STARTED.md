@@ -28,39 +28,13 @@ End-to-end guide to wiring, building, flashing, configuring, and troubleshooting
 > [!WARNING]
 > **Never connect `VBUS`, `VSYS`, or `3V3` between Board A and Board B.** Each RP2040 must be powered solely from its own host PC's USB data cable, and both host PCs should share the same grounded AC outlet or power strip to prevent ground-loop potential across `GND`.
 
-```mermaid
-flowchart LR
-  subgraph PCA["Host PC A (Keyboard side)"]
-    USBA["USB Data Cable"]
-  end
-  subgraph BA["Board A (OUTPUT_A)"]
-    A_USB["USB Device"]
-    A_GP2["Pin 4 GP2 -> Pin 3 GND (Role Strap)"]
-    A_TX["Pin 21 GP16 (UART0 TX)"]
-    A_RX["Pin 22 GP17 (UART0 RX)"]
-    A_GND["GND (Pin 23/18/3)"]
-    A_PIO["GP14 D+ / GP15 D- (27R) + VBUS/GND"]
-  end
-  subgraph BB["Board B (OUTPUT_B)"]
-    B_USB["USB Device"]
-    B_GP2["Pin 4 GP2 (Open / Floating)"]
-    B_RX["Pin 17 GP13 (UART0 RX)"]
-    B_TX["Pin 16 GP12 (UART0 TX)"]
-    B_GND["GND (Pin 18/23/3)"]
-    B_PIO["GP14 D+ / GP15 D- (27R) + VBUS/GND"]
-  end
-  subgraph PCB["Host PC B (Mouse side)"]
-    USBB["USB Data Cable"]
-  end
+### Board-to-Board Harness (`UART0` + `GP2` Strap)
 
-  USBA <--> A_USB
-  A_TX -->|"W1 (3,000,000 baud)"| B_RX
-  B_TX -->|"W2 (3,000,000 baud)"| A_RX
-  A_GND ---|"W3 Common GND"| B_GND
-  B_USB <--> USBB
-  A_PIO <--> KBD["Keyboard / 2.4GHz Dongle"]
-  B_PIO <--> MSE["Mouse / Receiver"]
-```
+![Board-to-Board Direct-Wire Harness](wiring-harness.svg)
+
+### PIO-USB Host Port (Same Wiring on Both Boards)
+
+![PIO-USB Host Port Wiring](wiring-pio-usb.svg)
 
 ### Complete Pinout Table
 
@@ -77,6 +51,17 @@ flowchart LR
 
 > [!NOTE]
 > **Do not flash stock upstream `hrvach/deskhop` `.uf2` releases onto this wiring** (and do not flash this fork onto stock isolator PCBs). Stock upstream swaps `UART0` (`A = GP12/13`, `B = GP16/17`) and does not read the `GP2` role strap.
+
+### Pre-Power Multimeter Continuity Checks (Recommended)
+
+Unplug both PCs and both peripherals first, set your meter to resistance (Ω), and verify in order ("high" = open or many kΩ):
+
+1. **Role strap:** Board A Pin 4 (`GP2`) to Pin 3 (`GND`) reads ~0 Ω; Board B Pin 4 to Pin 3 reads high.
+2. **UART harness:** A Pin 21 (`GP16`) → B Pin 17 (`GP13`) and B Pin 16 (`GP12`) → A Pin 22 (`GP17`) read ~0 Ω (or `Rs` if fitted); A `GND` ↔ B `GND` reads ~0 Ω.
+3. **No UART shorts:** On Board A, Pins 21–22, 21–23, 22–23 read high. On Board B, Pins 16–17, 16–18, 17–18 read high.
+4. **Power isolation:** On each board, Pins 40 (`VBUS`), 39 (`VSYS`), and 36 (`3V3`) do **not** read ~0 Ω to `GND`; none of Board A's Pins 40/39/36 reads ~0 Ω to any of Board B's Pins 40/39/36.
+5. **Host port (each board):** USB-A `VBUS` ↔ Pin 40 and `GND` ↔ Pin 18 read ~0 Ω; `D+` ↔ Pin 19 (`GP14`) and `D-` ↔ Pin 20 (`GP15`) read ~27 Ω.
+6. **No host-port shorts (each board):** USB-A `VBUS` reads high to `D+`/`D-`/Pins 19–20 and not ~0 Ω to `GND`; `D+` to `D-` reads high.
 
 ---
 
