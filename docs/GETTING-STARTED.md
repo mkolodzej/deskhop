@@ -143,9 +143,12 @@ See **[`docs/SHORTCUTS-AND-LEDS.md`](SHORTCUTS-AND-LEDS.md)** for all 13 keyboar
 ## 6. Multi-Monitor Setup & Optional WebHID Config
 
 ### Dynamic Windows Monitor-Count Sync (`tools/screen_count_sync.py`)
-Windows restricts HID absolute coordinates on multi-monitor desktops, so DeskHop needs to know how many monitors each Windows PC currently has attached. This fork defaults to **`2` screens** when no host reports, and exposes a restricted RAM-only Vendor HID endpoint (`1209:C000`, `0xFF00:0x10`) so a lightweight, **non-admin** helper can push live monitor counts whenever monitors are docked, undocked, or toggled:
+Windows restricts HID absolute coordinates on multi-monitor desktops, so DeskHop needs to know how many monitors each Windows PC currently has attached. This fork defaults to **`2` screens** when no host reports, and exposes a restricted RAM-only Vendor HID endpoint (`1209:C000`, `0xFF00:0x10`) so a lightweight, **non-admin** helper can push live monitor counts whenever monitors are docked, undocked, or toggled.
 
-Run on **each Windows PC** (zero third-party packages, Python 3 stdlib + Win32 `ctypes` only):
+> [!TIP]
+> **Install on *both* PC A and PC B** if both Windows PCs can change monitor counts (for example, a laptop on PC B docking/undocking or turning a secondary display off). Each DeskHop board only sees its own USB host PC and forwards that PC's count to the peer over UART; any PC without the script falls back to `2` screens (or its saved WebHID config).
+
+Run on **each Windows PC whose monitor count changes dynamically** (zero third-party packages, Python 3 stdlib + Win32 `ctypes` only):
 
 ```powershell
 # 1. Verify Windows detects DeskHop's Vendor HID interface and your active monitor count

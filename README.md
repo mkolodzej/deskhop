@@ -1,7 +1,7 @@
-# DeskHop - Fast Desktop Switching (`directwire-v0.80` Fork)
+# DeskHop - Fast Desktop Switching (Direct-Wire RP2040 Fork)
 
 > [!IMPORTANT]
-> **Hardware Compatibility Notice:** This fork of [`hrvach/deskhop`](https://github.com/hrvach/deskhop) (based on `v0.80`) is customized for **two directly-wired RP2040 boards (no digital isolator)** with an asymmetric UART pinout and a `GP2` role strap.
+> **Hardware Compatibility Notice:** This fork of [`hrvach/deskhop`](https://github.com/hrvach/deskhop) (based on `v0.80`, currently **`v0.81-directwire`**) is customized for **two directly-wired RP2040 boards (no digital isolator)** with an asymmetric UART pinout and a `GP2` role strap.
 > **Do not flash builds from this repo onto stock isolator DeskHop PCBs, and do not flash stock upstream `.uf2` releases onto direct-wired boards** — the `UART0` TX/RX pin pairs are swapped between Board A and Board B.
 
 **Documentation:** **[Getting Started & Wiring Guide](docs/GETTING-STARTED.md)** · **[Keyboard Shortcuts & LED Reference](docs/SHORTCUTS-AND-LEDS.md)**
@@ -57,9 +57,11 @@ picotool load -v -x build/deskhop.uf2
 
 ### 3. First Boot, Multi-Monitor Sync & Future Updates
 
-1. **First-time flash:** Flash the same `build/deskhop.uf2` onto **both** Board A and Board B, then press **`Right Shift + F12 + D`** once to wipe any stale flash config and load Windows + 2-screen defaults.
-2. **Dynamic Windows monitor count (run on each Windows PC, no admin required):**
+1. **First-time flash:** Flash the same `build/deskhop.uf2` onto **both** Board A and Board B, then press **`Right Shift + F12 + D`** once to wipe any stale flash config and load Windows + 2-screen defaults. See **[`docs/SHORTCUTS-AND-LEDS.md`](docs/SHORTCUTS-AND-LEDS.md)** for all 13 keyboard shortcuts, `GP25` LED patterns, and lock/VIA RGB behavior.
+2. **Dynamic Windows monitor count (optional — install on *both* PC A and PC B if their monitor counts change dynamically; no admin required):**
+   Each board receives its own host PC's monitor count over USB Vendor HID (`0xFF00:0x10`) and syncs it to the peer over UART. Any Windows PC **not** running the helper simply falls back to 2 screens (or its saved WebHID config).
    ```powershell
+   # Run on PC A — and also on PC B if PC B's monitor count changes dynamically (e.g. docking/undocking or powering off displays)
    python tools/screen_count_sync.py --status
    python tools/screen_count_sync.py --install-startup
    ```
