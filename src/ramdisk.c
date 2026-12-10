@@ -57,11 +57,13 @@ bool tud_msc_is_writable_cb(uint8_t lun) {
     return true;
 }
 
-/* Simple firmware write routine, we get 512-byte uf2 blocks with 256 byte payload */
+static uint8_t  uf2_received[STAGING_PAGES_CNT / 8];
+static uint16_t uf2_received_cnt = 0;
+
+/* Staged firmware write routine: accepts 512-byte UF2 blocks (in any order) into FW_STAGING,
+   verifies CRC32 + metadata magic, and only then commits FW_STAGING -> FW_RUNNING. */
 int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *buffer, uint32_t bufsize) {
     uf2_t *uf2 = (uf2_t *)&buffer[0];
-    bool is_final_block = (uf2->blockNo == STAGING_PAGES_CNT - 1);
-    uint32_t flash_addr = (uint32_t)ADDR_FW_RUNNING + uf2->blockNo * FLASH_PAGE_SIZE - XIP_BASE;
 
     if (lba >= NUMBER_OF_BLOCKS)
         return -1;
@@ -74,35 +76,35 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     if (uf2->magicStart0 != UF2_MAGIC_START0 || uf2->magicStart1 != UF2_MAGIC_START1 || uf2->magicEnd != UF2_MAGIC_END)
         return (int32_t)bufsize;
 
-    /* Reject malformed blocks before they can write outside the staging slot. */
-    if (uf2->payloadSize != FLASH_PAGE_SIZE || uf2->blockNo >= STAGING_PAGES_CNT)
+    /* Reject malformed or non-DeskHop-sized blocks before writing to the staging slot. */
+    if (uf2->payloadSize != FLASH_PAGE_SIZE ||
+        uf2->blockNo >= STAGING_PAGES_CNT ||
+        uf2->numBlocks != STAGING_PAGES_CNT)
         return -1;
 
-    if (uf2->blockNo == 0) {
-        global_state.fw.checksum = 0xffffffff;
-
-        /* Make sure nobody else touches the flash during this operation, otherwise we get empty pages */
+    if (!global_state.fw.upgrade_in_progress) {
+        memset(uf2_received, 0, sizeof(uf2_received));
+        uf2_received_cnt = 0;
         global_state.fw.upgrade_in_progress = true;
     }
 
-    /* Update checksum continuously as blocks are being received */
-    const uint32_t last_block_with_checksum = (STAGING_IMAGE_SIZE - FLASH_SECTOR_SIZE) / FLASH_PAGE_SIZE;
-    for (int i=0; i<FLASH_PAGE_SIZE && uf2->blockNo < last_block_with_checksum; i++)
-        global_state.fw.checksum = crc32_iter(global_state.fw.checksum, buffer[32 + i]);
-
+    uint32_t flash_addr = (uint32_t)ADDR_FW_STAGING + uf2->blockNo * FLASH_PAGE_SIZE - XIP_BASE;
     write_flash_page(flash_addr, &buffer[32]);
 
-    if (is_final_block) {
-        global_state.fw.checksum = ~global_state.fw.checksum;
+    uint8_t bit = (uint8_t)(1u << (uf2->blockNo & 7u));
+    if ((uf2_received[uf2->blockNo >> 3] & bit) == 0u) {
+        uf2_received[uf2->blockNo >> 3] |= bit;
+        uf2_received_cnt++;
+    }
 
-        /* If checksums don't match, overwrite first sector and rely on ROM bootloader for recovery */
-        if (global_state.fw.checksum != calculate_firmware_crc32()) {
-            flash_range_erase((uint32_t)ADDR_FW_RUNNING - XIP_BASE, FLASH_SECTOR_SIZE);
-            reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
-        }
-        else {
-            global_state.reboot_requested = true;
-        }
+    if (uf2_received_cnt == STAGING_PAGES_CNT) {
+        uint32_t staged_crc = calc_crc32(ADDR_FW_STAGING, STAGING_IMAGE_SIZE - FLASH_SECTOR_SIZE);
+        bool ok = commit_staged_firmware(&global_state, staged_crc);
+        memset(uf2_received, 0, sizeof(uf2_received));
+        uf2_received_cnt = 0;
+        global_state.fw.upgrade_in_progress = false;
+        if (!ok)
+            restore_leds(&global_state);
     }
 
     /* Provide some visual indication that fw is being uploaded */

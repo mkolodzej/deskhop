@@ -22,32 +22,32 @@ int32_t get_report_value(uint8_t *report, int len, report_val_t *val) {
     /* Calculate the byte offset in the array */
     uint16_t byte_offset = val->offset >> 3;
 
-    if (byte_offset >= len)
+    if (byte_offset >= len || val->size == 0)
         return 0;
 
-    /* Create a mask for the specified number of bits */
-    uint32_t mask = (1u << val->size) - 1;
+    /* Create a mask for the specified number of bits (guard 32-bit shift UB) */
+    uint32_t mask = (val->size >= 32) ? 0xFFFFFFFFu : ((1u << val->size) - 1u);
 
     /* Initialize the result value with the bits from the first byte */
-    int32_t result = report[byte_offset] >> offset_in_bits;
+    uint32_t result = (uint32_t)report[byte_offset] >> offset_in_bits;
 
     /* Move to the next byte and continue fetching bits until the desired length is reached */
     while (val->size > remaining_bits && byte_offset + 1 < len) {
-        result |= report[++byte_offset] << remaining_bits;
+        result |= (uint32_t)report[++byte_offset] << remaining_bits;
         remaining_bits += 8;
     }
 
     /* Apply the mask to retain only the desired number of bits */
-    result = result & mask;
+    result &= mask;
 
     /* Special case if our result is negative.
        Check if the most significant bit of 'val' is set */
-    if (result & ((mask >> 1) + 1)) {
+    if (val->size < 32 && (result & (1u << (val->size - 1)))) {
         /* If it is set, sign-extend 'val' by filling the higher bits with 1s */
-        result |= (0xFFFFFFFFU << val->size);
+        result |= ~mask;
     }
 
-    return result;
+    return (int32_t)result;
 }
 
 /* After processing the descriptor, assign the values so we can later use them to interpret reports */
@@ -218,12 +218,13 @@ const process_report_f report_receivers[] = {
 };
 
 void extract_data(hid_interface_t *iface, report_val_t *val) {
-    const usage_map_t map[] = {
+    static const usage_map_t map[] = {
         {.usage_page   = HID_USAGE_PAGE_BUTTON,
          .global_usage = HID_USAGE_DESKTOP_MOUSE,
          .handler      = handle_buttons,
          .receiver_id  = REPORT_RECEIVER_MOUSE,
-         .dst          = &iface->mouse.buttons,
+         .dst_offset   = offsetof(hid_interface_t, mouse.buttons),
+         .has_dst      = true,
          .get_id       = get_mouse_id},
 
         {.usage_page   = HID_USAGE_PAGE_DESKTOP,
@@ -231,7 +232,8 @@ void extract_data(hid_interface_t *iface, report_val_t *val) {
          .usage        = HID_USAGE_DESKTOP_X,
          .handler      = _store,
          .receiver_id  = REPORT_RECEIVER_MOUSE,
-         .dst          = &iface->mouse.move_x,
+         .dst_offset   = offsetof(hid_interface_t, mouse.move_x),
+         .has_dst      = true,
          .get_id       = get_mouse_id},
 
         {.usage_page   = HID_USAGE_PAGE_DESKTOP,
@@ -239,7 +241,8 @@ void extract_data(hid_interface_t *iface, report_val_t *val) {
          .usage        = HID_USAGE_DESKTOP_Y,
          .handler      = _store,
          .receiver_id  = REPORT_RECEIVER_MOUSE,
-         .dst          = &iface->mouse.move_y,
+         .dst_offset   = offsetof(hid_interface_t, mouse.move_y),
+         .has_dst      = true,
          .get_id       = get_mouse_id},
 
         {.usage_page   = HID_USAGE_PAGE_DESKTOP,
@@ -247,7 +250,8 @@ void extract_data(hid_interface_t *iface, report_val_t *val) {
          .usage        = HID_USAGE_DESKTOP_WHEEL,
          .handler      = _store,
          .receiver_id  = REPORT_RECEIVER_MOUSE,
-         .dst          = &iface->mouse.wheel,
+         .dst_offset   = offsetof(hid_interface_t, mouse.wheel),
+         .has_dst      = true,
          .get_id       = get_mouse_id},
 
         {.usage_page   = HID_USAGE_PAGE_CONSUMER,
@@ -255,26 +259,30 @@ void extract_data(hid_interface_t *iface, report_val_t *val) {
          .usage        = HID_USAGE_CONSUMER_AC_PAN,
          .handler      = _store,
          .receiver_id  = REPORT_RECEIVER_MOUSE,
-         .dst          = &iface->mouse.pan,
+         .dst_offset   = offsetof(hid_interface_t, mouse.pan),
+         .has_dst      = true,
          .get_id       = get_mouse_id},
 
         {.usage_page   = HID_USAGE_PAGE_KEYBOARD,
          .global_usage = HID_USAGE_DESKTOP_KEYBOARD,
          .handler      = handle_keyboard_descriptor_values,
-         .receiver_id  = REPORT_RECEIVER_KEYBOARD},
+         .receiver_id  = REPORT_RECEIVER_KEYBOARD,
+         .has_dst      = false},
 
         {.usage_page   = HID_USAGE_PAGE_CONSUMER,
          .global_usage = HID_USAGE_CONSUMER_CONTROL,
          .handler      = handle_consumer_control_values,
          .receiver_id  = REPORT_RECEIVER_CONSUMER,
-         .dst          = &iface->consumer.val,
+         .dst_offset   = offsetof(hid_interface_t, consumer.val),
+         .has_dst      = true,
          .get_id       = get_consumer_id},
 
         {.usage_page   = HID_USAGE_PAGE_DESKTOP,
          .global_usage = HID_USAGE_DESKTOP_SYSTEM_CONTROL,
          .handler      = _store,
          .receiver_id  = REPORT_RECEIVER_SYSTEM,
-         .dst          = &iface->system.val,
+         .dst_offset   = offsetof(hid_interface_t, system.val),
+         .has_dst      = true,
          .get_id       = get_system_id},
     };
 
@@ -292,7 +300,8 @@ void extract_data(hid_interface_t *iface, report_val_t *val) {
             if (hay->get_id != NULL)
                 *(hay->get_id(iface)) = val->report_id;
 
-            hay->handler(val, hay->dst, iface);
+            report_val_t *dst = hay->has_dst ? (report_val_t *)((uint8_t *)iface + hay->dst_offset) : NULL;
+            hay->handler(val, dst, iface);
 
             iface->report_handler[val->report_id] = hay->receiver_id;
         }

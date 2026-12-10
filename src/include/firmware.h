@@ -17,7 +17,13 @@
   *  Functions for managing firmware updates, CRC calculation, and related tasks.
   *==============================================================================*/
 
+ uint32_t calc_crc32(const uint8_t *, size_t);
  uint32_t calculate_firmware_crc32(void);
+ bool     commit_staged_firmware(device_t *, uint32_t);
+ void     erase_flash_sector(uint32_t);
+#ifdef DH_DEBUG
+ bool     read_flash_jedec_id(uint8_t out[3]);
+#endif
  void     reboot(void);
  void     write_flash_page(uint32_t, uint8_t *);
 

@@ -29,7 +29,8 @@ typedef struct {
     int global_usage;
     int usage_page;
     int usage;
-    report_val_t *dst;
+    size_t dst_offset;
+    bool has_dst;
     value_handler_f handler;
     receiver_id_t receiver_id;
     report_id_getter_f get_id;

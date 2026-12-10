@@ -106,6 +106,7 @@ void screenlock_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
 void wipe_config_hotkey_handler(device_t *state, hid_keyboard_report_t *report) {
     wipe_config();
     load_config(state);
+    sync_screen_bounds(state, state->active_output);
     send_value(ENABLE, WIPE_CONFIG_MSG);
 }
 
@@ -171,6 +172,7 @@ void handle_keyboard_uart_msg(uart_packet_t *packet, device_t *state) {
     combine_kbd_states(state, &combined_report);
 
     /* Queue the combined report */
+    diag_on_kbd_uart(report);
     queue_kbd_report(&combined_report, state);
     state->last_activity[BOARD_ROLE] = time_us_64();
 }
@@ -178,6 +180,7 @@ void handle_keyboard_uart_msg(uart_packet_t *packet, device_t *state) {
 /* Function handles received mouse moves from the other board */
 void handle_mouse_abs_uart_msg(uart_packet_t *packet, device_t *state) {
     mouse_report_t *mouse_report = (mouse_report_t *)packet->data;
+    diag_on_mouse_uart(mouse_report);
     queue_mouse_report(mouse_report, state);
 
     state->pointer_x       = mouse_report->x;
@@ -187,13 +190,65 @@ void handle_mouse_abs_uart_msg(uart_packet_t *packet, device_t *state) {
     state->last_activity[BOARD_ROLE] = time_us_64();
 }
 
+void sync_screen_bounds(device_t *state, uint8_t role) {
+    if (role >= NUM_SCREENS)
+        return;
+
+    output_t *out = &state->config.output[role];
+    if (out->screen_count < MIN_SCREEN_COUNT)
+        out->screen_count = MIN_SCREEN_COUNT;
+    if (out->screen_index < 1)
+        out->screen_index = 1;
+    if (out->screen_index > out->screen_count)
+        out->screen_index = out->screen_count;
+
+    if (state->active_output == role)
+        state->relative_mouse = (out->os == WINDOWS && out->screen_index > 1);
+}
+
+static inline uint8_t next_output_epoch(uint8_t epoch) {
+    uint8_t next = (uint8_t)(epoch + 1u);
+    return (next == 0u) ? 1u : next;
+}
+
+static inline bool is_newer_epoch(uint8_t other_epoch, uint8_t local_epoch) {
+    if (other_epoch == 0u)
+        return false;
+    if (local_epoch == 0u)
+        return true;
+    return ((int8_t)(other_epoch - local_epoch)) > 0;
+}
+
 /* Function handles request to switch output  */
 void handle_output_select_msg(uart_packet_t *packet, device_t *state) {
-    state->active_output = packet->data[0];
+    uint8_t new_output = packet->data[0];
+    uint8_t new_epoch = packet->data[1];
+    if (new_output >= NUM_SCREENS)
+        return;
+
+    state->active_output = new_output;
+    if (new_epoch != 0u)
+        state->output_epoch = new_epoch;
+    else
+        state->output_epoch = next_output_epoch(state->output_epoch);
+
+    sync_screen_bounds(state, state->active_output);
+    diag_on_switch(state->active_output, "uart");
     if (state->tud_connected)
         release_all_keys(state);
 
     restore_leds(state);
+}
+
+/* Update peer PC's dynamic monitor count received over UART */
+void handle_set_screen_count_msg(uart_packet_t *packet, device_t *state) {
+    uint8_t new_count = packet->data[0];
+    if (new_count < MIN_SCREEN_COUNT || new_count > MAX_SCREEN_COUNT)
+        return;
+
+    state->config.output[OTHER_ROLE].screen_count = new_count;
+    sync_screen_bounds(state, OTHER_ROLE);
+    diag_on_screen_count(OTHER_ROLE, new_count, "uart");
 }
 
 /* On firmware upgrade message, reboot into the BOOTSEL fw upgrade mode */
@@ -248,6 +303,7 @@ void handle_flash_led_msg(uart_packet_t *packet, device_t *state) {
 void handle_wipe_config_msg(uart_packet_t *packet, device_t *state) {
     wipe_config();
     load_config(state);
+    sync_screen_bounds(state, state->active_output);
 }
 
 /* Update screensaver state after received message */
@@ -330,6 +386,9 @@ void handle_request_byte_msg(uart_packet_t *packet, device_t *state) {
     if (address >= STAGING_IMAGE_SIZE)
         return;
 
+    /* Peer suppresses heartbeats while pulling firmware; keep peer-alive timer fresh */
+    state->peer_last_hb_us = time_us_64();
+
     /* Add requested data to bytes 4-7 in the packet and return it with a different type */
     uint32_t data = *(uint32_t *)&ADDR_FW_RUNNING[address];
     packet->data32[1] = data;
@@ -340,35 +399,90 @@ void handle_request_byte_msg(uart_packet_t *packet, device_t *state) {
 /* Process response message following a request we sent to read a byte */
 /* state->page_offset and state->page_number are kept locally and compared to returned values */
 void handle_response_byte_msg(uart_packet_t *packet, device_t *state) {
+    if (!state->fw.upgrade_in_progress || state->fw.byte_done)
+        return;
+
     uint16_t offset = packet->data[0];
     uint32_t address = packet->data32[0];
 
-    if (address != state->fw.address) {
-        state->fw.upgrade_in_progress = false;
-        state->fw.address = 0;
+    /* Ignore stale/duplicate responses from retries instead of aborting mid-upgrade */
+    if (address != state->fw.address)
         return;
-    }
-    else {
-        /* Provide visual feedback of the ongoing copy by toggling LED for every sector */
-        if((address & 0xfff) == 0x000)
-            toggle_led();
-    }
+
+    /* Provide visual feedback of the ongoing staging transfer by toggling LED every 4 KB sector */
+    if ((address & 0xfff) == 0x000)
+        toggle_led();
 
     /* Update checksum as we receive each byte */
     if (address < STAGING_IMAGE_SIZE - FLASH_SECTOR_SIZE)
-        for (int i=0; i<4; i++)
+        for (int i = 0; i < 4; i++)
             state->fw.checksum = crc32_iter(state->fw.checksum, packet->data[4 + i]);
 
     memcpy(state->page_buffer + offset, &packet->data32[1], sizeof(uint32_t));
 
-    /* Neeeeeeext byte, please! */
+    /* Neeeeeeext word, please! */
     state->fw.address += sizeof(uint32_t);
+    state->fw.retries = 0;
     state->fw.byte_done = true;
 }
 
 /* Process a request to read a firmware package from flash */
 void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     uint16_t other_running_version = packet->data16[0];
+    uint8_t other_epoch = packet->data[2];
+    uint8_t other_flags = packet->data[3];
+    uint8_t other_active = (uint8_t)packet->data16[2];
+    uint8_t other_screen_count = packet->data[6];
+
+    bool first_hb = !state->peer_seen;
+    state->peer_seen = true;
+    state->peer_last_hb_us = time_us_64();
+
+    /* Reconcile active_output if peer has a newer switch epoch (e.g. after reboot or dropped packet) */
+    bool was_fresh_boot = (state->output_epoch == 0u);
+    if (other_active < NUM_SCREENS && is_newer_epoch(other_epoch, state->output_epoch)) {
+        state->output_epoch = other_epoch;
+        if (state->active_output != other_active) {
+            state->active_output = other_active;
+            sync_screen_bounds(state, state->active_output);
+            diag_on_switch(state->active_output, "hb");
+            if (state->tud_connected)
+                release_all_keys(state);
+            restore_leds(state);
+        }
+    }
+    /* Adopt peer's switch_lock/gaming_mode on first heartbeat after boot (even if peer epoch is 0) */
+    if (first_hb && was_fresh_boot && (other_flags & HB_FLAG_VALID)) {
+        state->switch_lock = (other_flags & HB_FLAG_SWITCH_LOCK) != 0;
+        state->gaming_mode = (other_flags & HB_FLAG_GAMING_MODE) != 0;
+    }
+
+    /* Track peer host USB online state & auto-failover on online->offline edge */
+    if (other_flags & HB_FLAG_VALID) {
+        bool peer_online = (other_flags & HB_FLAG_HOST_ONLINE) != 0;
+        if (peer_online) {
+            state->peer_offline_ticks = 0;
+            state->peer_host_online = true;
+        } else {
+            if (state->peer_offline_ticks < 255)
+                state->peer_offline_ticks++;
+            if (state->peer_host_online && state->peer_offline_ticks >= PEER_OFFLINE_TICKS_LIMIT) {
+                state->peer_host_online = false;
+                if (state->active_output == OTHER_ROLE && tud_mounted() && !tud_suspended()) {
+                    set_active_output(state, BOARD_ROLE);
+                }
+            }
+        }
+    }
+
+    /* Keep peer's dynamic screen_count synced even across board reboots/hotplugs */
+    if (other_screen_count >= MIN_SCREEN_COUNT &&
+        other_screen_count <= MAX_SCREEN_COUNT &&
+        state->config.output[OTHER_ROLE].screen_count != other_screen_count) {
+        state->config.output[OTHER_ROLE].screen_count = other_screen_count;
+        sync_screen_bounds(state, OTHER_ROLE);
+        diag_on_screen_count(OTHER_ROLE, other_screen_count, "hb");
+    }
 
     /* Compile-time kill-switch: never kick off a cross-device firmware copy */
     if (DISABLE_FW_UPGRADE)
@@ -398,8 +512,12 @@ void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
 /* Update output variable, set LED on/off and notify the other board so they are in sync. */
 void set_active_output(device_t *state, uint8_t new_output) {
     state->active_output = new_output;
+    state->output_epoch = next_output_epoch(state->output_epoch);
+    sync_screen_bounds(state, new_output);
+    diag_on_switch(new_output, "local");
     restore_leds(state);
-    send_value(new_output, OUTPUT_SELECT_MSG);
+    uint8_t payload[2] = {new_output, state->output_epoch};
+    queue_packet(payload, OUTPUT_SELECT_MSG, sizeof(payload));
 
     /* If we were holding a key down and drag the mouse to another screen, the key gets stuck.
        Changing outputs = no more keypresses on the previous system. */

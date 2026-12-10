@@ -96,15 +96,15 @@ hotkey_combo_t hotkeys[] = {
 
     /* Hold down left shift + right shift + F12 + A ==> firmware upgrade mode for board A (kbd) */
     {.modifier       = KEYBOARD_MODIFIER_RIGHTSHIFT | KEYBOARD_MODIFIER_LEFTSHIFT,
-     .keys           = {HID_KEY_A},
-     .key_count      = 1,
+     .keys           = {HID_KEY_F12, HID_KEY_A},
+     .key_count      = 2,
      .acknowledge    = true,
      .action_handler = &fw_upgrade_hotkey_handler_A},
 
     /* Hold down left shift + right shift + F12 + B ==> firmware upgrade mode for board B (mouse) */
     {.modifier       = KEYBOARD_MODIFIER_RIGHTSHIFT | KEYBOARD_MODIFIER_LEFTSHIFT,
-     .keys           = {HID_KEY_B},
-     .key_count      = 1,
+     .keys           = {HID_KEY_F12, HID_KEY_B},
+     .key_count      = 2,
      .acknowledge    = true,
      .action_handler = &fw_upgrade_hotkey_handler_B}};
 
@@ -321,6 +321,8 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
 
     /* ... and take appropriate action */
     if (hotkey != NULL) {
+        diag_on_hotkey(&new_report);
+
         /* Provide visual feedback we received the action */
         if (hotkey->acknowledge)
             blink_led(state);
@@ -334,6 +336,7 @@ void process_keyboard_report(uint8_t *raw_report, int length, uint8_t itf, hid_i
     }
 
     /* This method will decide if the key gets queued locally or sent through UART */
+    diag_on_kbd_local(itf, &new_report, CURRENT_BOARD_IS_ACTIVE_OUTPUT);
     send_key(&new_report, state);
 }
 

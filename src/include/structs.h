@@ -58,10 +58,12 @@ typedef struct {
 typedef enum { IDLE, READING_PACKET, PROCESSING_PACKET } receiver_state_t;
 
 typedef struct {
-    uint32_t address;         // Address we're sending to the other box
+    uint32_t address;         // Address we're requesting from the other box
     uint32_t checksum;
+    uint32_t last_req_us;     // Timestamp of last REQUEST_BYTE_MSG for retry timeout
     uint16_t version;
-    bool byte_done;           // Has the byte been successfully transferred
+    uint8_t retries;          // Consecutive retry count for current word
+    bool byte_done;           // Has the word been successfully transferred
     bool upgrade_in_progress; // True if firmware transfer from the other box is in progress
 } fw_upgrade_state_t;
 
@@ -103,7 +105,12 @@ typedef struct {
     uint64_t last_activity[NUM_SCREENS]; // Timestamp of the last input activity (-||-)
     uint32_t core1_last_loop_pass;       // Timestamp of last core1 loop execution
     uint8_t active_output;               // Currently selected output (0 = A, 1 = B)
+    uint8_t output_epoch;                // Monotonic output switch counter (0 = freshly booted, wraps 1..255)
     uint8_t board_role;                  // Which board are we running on? (0 = A, 1 = B, etc.)
+    bool    peer_seen;                   // True once we have received a heartbeat from the peer board
+    bool    peer_host_online;            // True when peer's attached host PC is mounted & awake
+    uint8_t peer_offline_ticks;          // Consecutive offline heartbeats from peer before auto-failover
+    uint64_t peer_last_hb_us;            // Timestamp of last heartbeat received from peer board
 
     hid_keyboard_report_t local_kbd_states[MAX_DEVICES]; // Store keyboard states
     hid_keyboard_report_t remote_kbd_state;              // Store combined remote keyboard state
@@ -140,6 +147,14 @@ typedef struct {
     bool tud_connected;      // True when TinyUSB device successfully connects
     bool keyboard_connected; // True when our keyboard is connected locally
     bool mouse_connected;    // True when our mouse is connected locally
+
+    /* QMK/VIA Raw HID (0xFF60:0x61) RGB status indicator (e.g. Keychron K8 HE / Keychron Link) */
+    uint8_t via_dev_addr;
+    uint8_t via_instance;
+    uint8_t via_last_hue;
+    uint8_t via_last_sat;
+    bool    via_connected;
+    bool    via_rgb_synced;
 
     /* Feature flags */
     bool mouse_zoom;         // True when "mouse zoom" is enabled

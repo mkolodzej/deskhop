@@ -72,21 +72,21 @@ float calculate_mouse_acceleration_factor(int32_t offset_x, int32_t offset_y) {
         int value;
         float factor;
     } acceleration[ACCEL_POINTS] = {
-                   // 4 |                                        *
-        {2, 1},    //   |                                  *
-        {5, 1.1},  // 3 |
-        {15, 1.4}, //   |                       *
-        {30, 1.9}, // 2 |                *
-        {45, 2.6}, //   |        *
-        {60, 3.4}, // 1 |  *
-        {70, 4.0}, //    -------------------------------------------
-    };             //        10    20    30    40    50    60    70
+                    // 4 |                                        *
+        {2, 1.0f},  //   |                                  *
+        {5, 1.1f},  // 3 |
+        {15, 1.4f}, //   |                       *
+        {30, 1.9f}, // 2 |                *
+        {45, 2.6f}, //   |        *
+        {60, 3.4f}, // 1 |  *
+        {70, 4.0f}, //    -------------------------------------------
+    };              //        10    20    30    40    50    60    70
 
     if (offset_x == 0 && offset_y == 0)
-        return 1.0;
+        return 1.0f;
 
     if (!global_state.config.enable_acceleration)
-        return 1.0;
+        return 1.0f;
 
     // Calculate the 2D movement magnitude
     const float movement_magnitude = sqrtf((float)(offset_x * offset_x) + (float)(offset_y * offset_y));
@@ -110,7 +110,7 @@ float calculate_mouse_acceleration_factor(int32_t offset_x, int32_t offset_y) {
 
     // Should never happen, but just in case
     if (lower == NULL || upper == NULL)
-        return 1.0;
+        return 1.0f;
 
     const float interpolation_pos = (movement_magnitude - lower->value) /
                                   (upper->value - lower->value);
@@ -123,14 +123,26 @@ enum screen_pos_e update_mouse_position(device_t *state, mouse_values_t *values)
     output_t *current    = &state->config.output[state->active_output];
     uint8_t reduce_speed = 0;
 
+    /* Clamp screen_index if dynamic screen_count shrank while on an outer monitor */
+    uint32_t sc = current->screen_count;
+    if (sc < MIN_SCREEN_COUNT)
+        sc = MIN_SCREEN_COUNT;
+    if (current->screen_index < 1)
+        current->screen_index = 1;
+    if (current->screen_index > sc) {
+        current->screen_index = sc;
+        if (current->os == WINDOWS)
+            state->relative_mouse = (current->screen_index > 1);
+    }
+
     /* Check if we are configured to move slowly */
     if (state->mouse_zoom)
         reduce_speed = MOUSE_ZOOM_SCALING_FACTOR;
 
-    /* Calculate movement */
+    /* Calculate movement (single-precision float avoids 64-bit soft-float on Cortex-M0+) */
     float acceleration_factor = calculate_mouse_acceleration_factor(values->move_x, values->move_y);
-    int offset_x = round(values->move_x * acceleration_factor * (current->speed_x >> reduce_speed));
-    int offset_y = round(values->move_y * acceleration_factor * (current->speed_y >> reduce_speed));
+    int offset_x = (int)lroundf((float)values->move_x * acceleration_factor * (float)(current->speed_x >> reduce_speed));
+    int offset_y = (int)lroundf((float)values->move_y * acceleration_factor * (float)(current->speed_y >> reduce_speed));
 
     /* Determine if our upcoming movement would stay within the screen */
     enum screen_pos_e switch_direction = is_screen_switch_needed(current, state->pointer_x, offset_x);
@@ -374,6 +386,7 @@ void process_mouse_report(uint8_t *raw_report, int len, uint8_t itf, hid_interfa
     mouse_report_t report = create_mouse_report(state, &values);
 
     /* Move the mouse, depending where the output is supposed to go */
+    diag_on_mouse_local(&values, &report, CURRENT_BOARD_IS_ACTIVE_OUTPUT);
     output_mouse_report(&report, state);
 
     /* We use the mouse to switch outputs, if switch_direction is LEFT or RIGHT */
@@ -400,8 +413,9 @@ void process_mouse_queue_task(device_t *state) {
     if (tud_suspended())
         tud_remote_wakeup();
 
-    /* If it's not ready, we'll try on the next pass */
-    if (!tud_hid_n_ready(ITF_NUM_HID))
+    /* Check readiness of the actual endpoint we will transmit on (ITF 0 = abs, ITF 1 = rel) */
+    uint8_t target_itf = (report.mode == RELATIVE) ? ITF_NUM_HID_REL_M : ITF_NUM_HID;
+    if (!tud_hid_n_ready(target_itf))
         return;
 
     /* If the interface is configured as a keyboard in boot protocol, discard mouse data. */

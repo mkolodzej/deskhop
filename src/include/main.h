@@ -45,15 +45,20 @@
 #include "setup.h"
 #include "tasks.h"
 #include "watchdog.h"
+#include "diag.h"
 
 
 #include <hardware/structs/ioqspi.h>
 #include <hardware/structs/sio.h>
+#include <hardware/clocks.h>
 #include <hardware/dma.h>
 #include <hardware/flash.h>
 #include <hardware/sync.h>
 #include <hardware/watchdog.h>
+#include <pico/binary_info.h>
 #include <pico/bootrom.h>
+#include <pico/flash.h>
 #include <pico/multicore.h>
+#include <pico/mutex.h>
 #include <pico/stdlib.h>
 #include <pico/unique_id.h>

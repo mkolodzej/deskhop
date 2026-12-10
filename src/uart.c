@@ -43,8 +43,12 @@ void send_value(const uint8_t value, enum packet_type_e packet_type) {
 /* Process outgoing config report messages. */
 void process_uart_tx_task(device_t *state) {
     uart_packet_t packet = {0};
+    bool busy = dma_channel_is_busy(state->dma_tx_channel);
 
-    if (dma_channel_is_busy(state->dma_tx_channel))
+    if (diag_uart_tx_pause_poll(busy))
+        return;
+
+    if (busy)
         return;
 
     if (!queue_try_remove(&state->uart_tx_queue, &packet))
@@ -52,6 +56,7 @@ void process_uart_tx_task(device_t *state) {
 
     write_raw_packet(uart_txbuf, &packet);
     dma_channel_transfer_from_buffer_now(state->dma_tx_channel, uart_txbuf, RAW_PACKET_LENGTH);
+    diag_on_uart_tx(packet.type);
 }
 
 /* ================================================== *
@@ -89,6 +94,7 @@ const uart_handler_t uart_handler[] = {
 
     {.type = HEARTBEAT_MSG, .handler = handle_heartbeat_msg},
     {.type = PROXY_PACKET_MSG, .handler = handle_proxy_msg},
+    {.type = SET_SCREEN_COUNT_MSG, .handler = handle_set_screen_count_msg},
 };
 
 void process_packet(uart_packet_t *packet, device_t *state) {

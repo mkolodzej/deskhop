@@ -278,7 +278,7 @@ SECTIONS
      */
     .stack1_dummy (NOLOAD):
     {
-        *(.stack1*)
+        KEEP(*(.stack1*))
     } > SCRATCH_X
     .stack_dummy (NOLOAD):
     {

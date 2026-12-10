@@ -87,24 +87,44 @@ void tud_hid_set_report_cb(uint8_t instance,
                            uint8_t const *buffer,
                            uint16_t bufsize) {
 
-    /* We received a report on the config report ID */
+    /* We received a report on the config/vendor report ID */
     if (instance == ITF_NUM_HID_VENDOR && report_id == REPORT_ID_VENDOR) {
-        /* Security - only if config mode is enabled are we allowed to do anything. While the report_id
-           isn't even advertised when not in config mode, security must always be explicit and never assume */
-        if (!global_state.config_mode_active)
-            return;
-
-        /* We insist on a fixed size packet. No overflows. */
+        /* We insist on a fixed size packet with valid preamble. No overflows. */
         if (bufsize != RAW_PACKET_LENGTH)
             return;
 
+        if (buffer[0] != START1 || buffer[1] != START2)
+            return;
+
         uart_packet_t *packet = (uart_packet_t *) (buffer + START_LENGTH);
+
+        /* In normal mode, only RAM-only dynamic screen_count updates for THIS board's host
+           are permitted. All config/flash/reboot/proxy commands remain gated to config mode. */
+        if (packet->type == SET_SCREEN_COUNT_MSG) {
+            if (!verify_checksum(packet))
+                return;
+
+            uint8_t new_count = packet->data[0];
+            if (new_count < MIN_SCREEN_COUNT || new_count > MAX_SCREEN_COUNT)
+                return;
+
+            global_state.config.output[BOARD_ROLE].screen_count = new_count;
+            sync_screen_bounds(&global_state, BOARD_ROLE);
+            send_value(new_count, SET_SCREEN_COUNT_MSG);
+            diag_on_screen_count(BOARD_ROLE, new_count, "usb");
+            return;
+        }
+
+        /* Security - only if config mode is enabled are we allowed to do anything else. */
+        if (!global_state.config_mode_active)
+            return;
 
         /* Only a certain packet types are accepted */
         if (!validate_packet(packet))
             return;
 
         process_packet(packet, &global_state);
+        return;
     }
 
     /* LED reports use REPORT_ID_KEYBOARD, or 0 in boot protocol (no report ID byte). */
@@ -127,9 +147,8 @@ void tud_hid_set_report_cb(uint8_t instance,
 
     global_state.keyboard_leds_desired[BOARD_ROLE] = leds;
 
-    /* If the board has a keyboard connected directly, restore those leds. */
-    if (global_state.keyboard_connected && CURRENT_BOARD_IS_ACTIVE_OUTPUT)
-        restore_leds(&global_state);
+    /* Note: Core 1's led_sync_task() syncs keyboard_leds_desired to the local USB host
+       keyboard safely from Core 1 (avoiding cross-core tuh_hid_set_report() from Core 0). */
 
     /* Always send to the other one, so it is aware of the change */
     send_value(leds, KBD_SET_REPORT_MSG);
@@ -143,9 +162,19 @@ void tud_mount_cb(void) {
 /* Invoked when device is unmounted */
 void tud_umount_cb(void) {
     global_state.tud_connected = false;
+
+    /* Drain stale queued HID reports so they don't replay on reconnect */
+    hid_keyboard_report_t kbd_drop;
+    mouse_report_t mse_drop;
+    hid_generic_pkt_t hid_drop;
+    while (queue_try_remove(&global_state.kbd_queue, &kbd_drop)) {}
+    while (queue_try_remove(&global_state.mouse_queue, &mse_drop)) {}
+    while (queue_try_remove(&global_state.hid_queue_out, &hid_drop)) {}
+
+    diag_on_usb_disconnect();
 }
 
-#ifdef DH_DEBUG_CDC_FLASH
+#if defined(DH_DEBUG_CDC_FLASH) && !defined(DH_DEBUG)
 void tud_cdc_rx_cb(uint8_t itf) {
     char buf[64];
     uint32_t count = tud_cdc_n_available(itf);
@@ -189,9 +218,17 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
             break;
     }
 
+    if (global_state.via_connected &&
+        dev_addr == global_state.via_dev_addr &&
+        instance == global_state.via_instance) {
+        global_state.via_connected  = false;
+        global_state.via_rgb_synced = false;
+    }
+
     /* Also clear the interface structure, otherwise plugging something else later
        might be a fun (and confusing) experience */
     memset(iface, 0, sizeof(hid_interface_t));
+    diag_on_hid_umount(dev_addr, instance, itf_protocol);
 }
 
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report, uint16_t desc_len) {
@@ -249,6 +286,21 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
     if (iface->mouse.is_found) {
         global_state.mouse_connected = true;
     }
+
+    /* Detect QMK/VIA Raw HID interface (Usage Page 0xFF60, Usage 0x61, 32-byte reports)
+       for automatic active-output / mode RGB color indicator on stock Keychron/QMK boards. */
+    if (desc_len >= 5 &&
+        desc_report[0] == 0x06 && desc_report[1] == 0x60 && desc_report[2] == 0xFF &&
+        desc_report[3] == 0x09 && desc_report[4] == 0x61) {
+        global_state.via_dev_addr   = dev_addr;
+        global_state.via_instance   = instance;
+        global_state.via_connected  = true;
+        global_state.via_rgb_synced = false;
+        diag_log("VIA-MOUNT dev=%u itf=%u desc=%uB", (unsigned)dev_addr, (unsigned)instance, (unsigned)desc_len);
+    }
+
+    diag_on_hid_mount(dev_addr, instance, itf_protocol, desc_len,
+                      iface->num_keyboards > 0, iface->mouse.is_found, iface->uses_report_id);
 
     /* Flash local led to indicate a device was connected */
     blink_led(&global_state);

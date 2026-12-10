@@ -154,10 +154,32 @@ void heartbeat_output_task(device_t *state) {
     }
 
 #ifdef DH_DEBUG
-    /* Holding the button invokes bootsel firmware upgrade */
-    if (is_bootsel_pressed())
+    /* Holding the button invokes bootsel firmware upgrade (skip while XIP flash is actively read/written) */
+    if (!state->config_mode_active && !state->fw.upgrade_in_progress && is_bootsel_pressed())
         reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
 #endif
+
+    bool local_online = tud_mounted() && !tud_suspended();
+
+    /* Auto-failover if peer board completely lost power (heartbeats stopped) while active */
+    if (state->peer_seen && state->peer_host_online &&
+        (time_us_64() - state->peer_last_hb_us > PEER_HB_OFFLINE_TIMEOUT_US)) {
+        state->peer_host_online = false;
+        if (state->active_output == OTHER_ROLE && local_online) {
+            set_active_output(state, BOARD_ROLE);
+        }
+    }
+
+    uint32_t local_screens = state->config.output[BOARD_ROLE].screen_count;
+    if (local_screens < MIN_SCREEN_COUNT)
+        local_screens = MIN_SCREEN_COUNT;
+    else if (local_screens > MAX_SCREEN_COUNT)
+        local_screens = MAX_SCREEN_COUNT;
+
+    uint8_t hb_flags = HB_FLAG_VALID |
+                       (local_online ? HB_FLAG_HOST_ONLINE : 0u) |
+                       (state->switch_lock ? HB_FLAG_SWITCH_LOCK : 0u) |
+                       (state->gaming_mode ? HB_FLAG_GAMING_MODE : 0u);
 
     uart_packet_t packet = {
         .type = HEARTBEAT_MSG,
@@ -166,6 +188,9 @@ void heartbeat_output_task(device_t *state) {
             [2] = state->active_output,
         },
     };
+    packet.data[2] = state->output_epoch;
+    packet.data[3] = hb_flags;
+    packet.data[6] = (uint8_t)local_screens;
 
     queue_try_add(&global_state.uart_tx_queue, &packet);
 }
@@ -195,55 +220,75 @@ void process_hid_queue_task(device_t *state) {
         queue_try_remove(&state->hid_queue_out, &packet);
 }
 
-/* Task that handles copying firmware from the other device to ours */
+#define FW_REQ_RETRY_TIMEOUT_US 50000u
+#define FW_REQ_MAX_RETRIES      20u
+
+/* Task that handles staged firmware copy from peer -> FW_STAGING -> FW_RUNNING */
 void firmware_upgrade_task(device_t *state) {
-    if (!state->fw.upgrade_in_progress || !state->fw.byte_done)
+    if (!state->fw.upgrade_in_progress)
         return;
+
+    /* Retry timed-out UART word requests; abort cleanly without touching running flash if peer vanishes */
+    if (!state->fw.byte_done) {
+        if ((uint32_t)(time_us_32() - state->fw.last_req_us) >= FW_REQ_RETRY_TIMEOUT_US) {
+            if (state->fw.retries >= FW_REQ_MAX_RETRIES) {
+                state->fw.upgrade_in_progress = false;
+                state->fw.address = 0;
+                state->fw.retries = 0;
+                restore_leds(state);
+                return;
+            }
+            if (!queue_is_full(&state->uart_tx_queue)) {
+                state->fw.retries++;
+                request_byte(state, state->fw.address);
+            }
+        }
+        return;
+    }
 
     if (queue_is_full(&state->uart_tx_queue))
         return;
 
-    /* If we're on the last element of the current page, page is done - write it.
-       Address zero is not the end of a page: nothing has arrived yet */
+    /* Write each completed 256-byte page into FW_STAGING (leaving running firmware untouched) */
     if (TU_U32_BYTE0(state->fw.address) == 0x00 && state->fw.address != 0) {
-
         uint32_t page_start_addr = (state->fw.address - 1) & 0xFFFFFF00;
-        write_flash_page((uint32_t)ADDR_FW_RUNNING + page_start_addr - XIP_BASE, state->page_buffer);
+        write_flash_page((uint32_t)ADDR_FW_STAGING + page_start_addr - XIP_BASE, state->page_buffer);
     }
 
-    /* End condition, when reached the process is completed. */
+    /* End condition: entire 256 KB image staged in FW_STAGING */
     if (state->fw.address >= STAGING_IMAGE_SIZE) {
-        state->fw.upgrade_in_progress = 0;
         state->fw.checksum = ~state->fw.checksum;
-
-        /* Checksum mismatch, we wipe the stage 2 bootloader and rely on ROM recovery */
-        if(calculate_firmware_crc32() != state->fw.checksum) {
-            flash_range_erase((uint32_t)ADDR_FW_RUNNING - XIP_BASE, FLASH_SECTOR_SIZE);
-            reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
+        bool ok = commit_staged_firmware(state, state->fw.checksum);
+        state->fw.upgrade_in_progress = false;
+        if (!ok) {
+            state->fw.address = 0;
+            restore_leds(state);
         }
-
-        else {
-            state->_running_fw = _firmware_metadata;
-            global_state.reboot_requested = true;
-        }
-
         return;
     }
 
     request_byte(state, state->fw.address);
 }
 
+#define MAX_UART_PACKETS_PER_PASS 4
+
 void packet_receiver_task(device_t *state) {
     uint32_t current_pointer
         = (uint32_t)DMA_RX_BUFFER_SIZE - dma_channel_hw_addr(state->dma_rx_channel)->transfer_count;
     uint32_t delta = get_ptr_delta(current_pointer, state);
+    int processed = 0;
 
-    /* If we don't have enough characters for a packet, skip loop and return immediately */
-    while (delta >= RAW_PACKET_LENGTH) {
+    /* Drain up to MAX_UART_PACKETS_PER_PASS queued packets per pass without starving USB host */
+    while (delta >= RAW_PACKET_LENGTH && processed < MAX_UART_PACKETS_PER_PASS) {
         if (is_start_of_packet(state)) {
             fetch_packet(state);
+            delta -= RAW_PACKET_LENGTH;
+#ifdef DH_DEBUG
+            diag_on_uart_rx(state->in_packet.type, verify_checksum(&state->in_packet));
+#endif
             process_packet(&state->in_packet, state);
-            return;
+            processed++;
+            continue;
         }
 
         /* No packet found, advance to next position and decrement delta */

@@ -19,18 +19,36 @@ static const uint64_t long_idle_timeout_us = 120 * short_idle_timeout_us;
  * ==================================================== */
 
 void set_keyboard_leds(uint8_t requested_led_state, device_t *state) {
-    static uint8_t new_led_value;
+    static uint8_t led_buf[2];
 
-    new_led_value = requested_led_state;
-    if (state->keyboard_connected) {
-        if(tuh_hid_set_report(state->kbd_dev_addr,
-                              state->kbd_instance,
-                              0,
-                              HID_REPORT_TYPE_OUTPUT,
-                              &new_led_value,
-                              sizeof(uint8_t)))
+    if (!state->keyboard_connected)
+        return;
 
-            state->keyboard_leds_actual[BOARD_ROLE] = requested_led_state;
+    uint8_t report_id = 0;
+    if (state->kbd_dev_addr >= 1 && state->kbd_dev_addr <= MAX_DEVICES &&
+        state->kbd_instance < MAX_INTERFACES) {
+        hid_interface_t *iface = &state->iface[state->kbd_dev_addr - 1][state->kbd_instance];
+        if (iface->uses_report_id && iface->protocol != HID_PROTOCOL_BOOT)
+            report_id = iface->keyboards[PRIMARY_KEYBOARD].report_id;
+    }
+
+    uint16_t len;
+    if (report_id != 0) {
+        led_buf[0] = report_id;
+        led_buf[1] = requested_led_state;
+        len = 2;
+    } else {
+        led_buf[0] = requested_led_state;
+        len = 1;
+    }
+
+    if (tuh_hid_set_report(state->kbd_dev_addr,
+                           state->kbd_instance,
+                           report_id,
+                           HID_REPORT_TYPE_OUTPUT,
+                           led_buf,
+                           len)) {
+        state->keyboard_leds_actual[BOARD_ROLE] = requested_led_state;
     }
 }
 
@@ -92,16 +110,88 @@ void blink_led(device_t *state) {
     state->last_led_change = time_us_32();
 }
 
+/* VIA V3 protocol constants (QMK quantum/via.h): RAM-only _noeeprom RGB Matrix color update */
+#define VIA_RAW_EPSIZE             32u
+#define VIA_ID_CUSTOM_SET_VALUE    0x07u
+#define VIA_CH_QMK_RGB_MATRIX      0x03u
+#define VIA_VAL_RGB_MATRIX_COLOR   0x04u
+
+/* HSV indicator palette (Hue 0..255, Sat 0..255) for QMK/Keychron VIA RGB Matrix */
+#define VIA_HUE_OUTPUT_A           150u /* Cyan-Blue */
+#define VIA_HUE_OUTPUT_B           85u  /* Emerald Green */
+#define VIA_HUE_SWITCH_LOCK        213u /* Purple / Magenta */
+#define VIA_HUE_GAMING_MODE        0u   /* Red */
+#define VIA_SAT_INDICATOR          255u
+
+static void sync_via_rgb(device_t *state) {
+    static uint8_t via_buf[VIA_RAW_EPSIZE];
+
+    if (!state->via_connected || state->fw.upgrade_in_progress)
+        return;
+
+    if (state->config.led_mode == LED_DISABLED)
+        return;
+
+    uint8_t hue;
+    if (state->gaming_mode)
+        hue = VIA_HUE_GAMING_MODE;
+    else if (state->switch_lock)
+        hue = VIA_HUE_SWITCH_LOCK;
+    else if (state->active_output == OUTPUT_B)
+        hue = VIA_HUE_OUTPUT_B;
+    else
+        hue = VIA_HUE_OUTPUT_A;
+
+    uint8_t sat = VIA_SAT_INDICATOR;
+    if (state->via_rgb_synced && state->via_last_hue == hue && state->via_last_sat == sat)
+        return;
+
+    memset(via_buf, 0, sizeof(via_buf));
+    via_buf[0] = VIA_ID_CUSTOM_SET_VALUE;
+    via_buf[1] = VIA_CH_QMK_RGB_MATRIX;
+    via_buf[2] = VIA_VAL_RGB_MATRIX_COLOR;
+    via_buf[3] = hue;
+    via_buf[4] = sat;
+
+    /* Prefer Interrupt OUT (wired QMK keyboards); fall back to Control EP0 SET_REPORT
+       (wireless dongles like Keychron Link itf=3 which only expose an IN endpoint). */
+    bool sent = tuh_hid_send_report(state->via_dev_addr, state->via_instance, 0, via_buf, sizeof(via_buf));
+    if (!sent) {
+        sent = tuh_hid_set_report(state->via_dev_addr, state->via_instance, 0,
+                                  HID_REPORT_TYPE_OUTPUT, via_buf, sizeof(via_buf));
+    }
+
+    if (sent) {
+        state->via_last_hue   = hue;
+        state->via_last_sat   = sat;
+        state->via_rgb_synced = true;
+        diag_log("VIA-RGB act=%c gm=%u sl=%u -> H=%u S=%u",
+                 (state->active_output == OUTPUT_A) ? 'A' : 'B',
+                 (unsigned)state->gaming_mode,
+                 (unsigned)state->switch_lock,
+                 (unsigned)hue, (unsigned)sat);
+    }
+}
+
 void led_sync_task(device_t *state) {
     update_onboard_led(state);
+
+    /* Avoid competing with blink_led() or Control EP0 keyboard LED transfers */
+    if (state->blinks_left > 0)
+        return;
 
     /* Check if keyboard LEDs need to be updated */
     if (state->keyboard_connected) {
         uint8_t desired_leds = state->keyboard_leds_desired[state->active_output];
 
-        if (state->keyboard_leds_actual[BOARD_ROLE] != desired_leds)
+        if (state->keyboard_leds_actual[BOARD_ROLE] != desired_leds) {
             set_keyboard_leds(desired_leds, state);
+            return;
+        }
     }
+
+    /* Update QMK/Keychron VIA RGB Matrix indicator color when active output / mode changes */
+    sync_via_rgb(state);
 }
 
 void led_blinking_task(device_t *state) {

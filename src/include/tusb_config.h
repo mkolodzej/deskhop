@@ -94,12 +94,16 @@
 #define CFG_TUD_CDC           1
 
 // Use a custom debug printf function.
+#undef  CFG_TUSB_DEBUG
+#define CFG_TUSB_DEBUG        1
+#define CFG_TUD_LOG_LEVEL     0
+#define CFG_TUH_LOG_LEVEL     1
 #define CFG_TUSB_DEBUG_PRINTF dh_debug_printf
 extern int dh_debug_printf(const char *__restrict __format, ...);
 
 // Buffer sizes for CDC RX and TX.
 #define CFG_TUD_CDC_RX_BUFSIZE 64
-#define CFG_TUD_CDC_TX_BUFSIZE 64
+#define CFG_TUD_CDC_TX_BUFSIZE 512
 
 // Line coding settings to use on CDC enumeration.
 #define CFG_TUH_CDC_LINE_CODING_ON_ENUM \

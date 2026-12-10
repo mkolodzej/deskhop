@@ -38,6 +38,9 @@ void serial_init() {
     /* Set the RX/TX pins, they differ based on the device role (A or B, check schematics) */
     gpio_set_function(SERIAL_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(SERIAL_RX_PIN, GPIO_FUNC_UART);
+
+    /* Clear any boot-time framing/overrun flags in PL011 UARTRSR */
+    uart_get_hw(SERIAL_UART)->rsr = 0;
 }
 
 /* ================================================== *
@@ -64,25 +67,37 @@ void pio_usb_host_config(device_t *state) {
  * ================================================== */
 
 /* Probing algorithm logic:
-    - RX pin is driven by the digital isolator IC
-    - IF we are board A, it will be connected to pin 13
-      and it will drive it either high or low at any given time
-    - Before uart setup, enable it as an input
-    - Go through a probing sequence of 8 values and pull either up or down
-      to that value
-    - Read out the value on the RX pin
-    - If the entire sequence of values match, we are definitely floating
-      so IC is not connected on BOARD_A_RX, and we're BOARD B
+    1. If BOARD_ROLE_STRAP_PIN (GP2, Pin 4) is strapped to GND, identify as Board A
+       immediately (keeps direct-wired Board A working even when Board B boots slower
+       or is unpowered). Always disable pull-up afterwards to avoid steady current.
+    2. Otherwise fall through to the upstream 8-step probe on BOARD_A_RX (GP17, Pin 22):
+       if an isolator or peer TX holds/drives GP17 against weak internal pulls, we are
+       Board A; if GP17 tracks weak pulls (floating), we are Board B.
 */
 int board_autoprobe(void) {
+#ifdef BOARD_ROLE_STRAP_PIN
+    gpio_init(BOARD_ROLE_STRAP_PIN);
+    gpio_set_dir(BOARD_ROLE_STRAP_PIN, GPIO_IN);
+    gpio_pull_up(BOARD_ROLE_STRAP_PIN);
+
+    /* Wait for pin voltage to settle */
+    sleep_ms(3);
+
+    bool gp2_level = gpio_get(BOARD_ROLE_STRAP_PIN);
+    gpio_disable_pulls(BOARD_ROLE_STRAP_PIN);
+    diag_record_gp2(gp2_level);
+
+    if (!gp2_level)
+        return OUTPUT_A;
+#endif
+
     const bool probing_sequence[] = {true, false, false, true, true, false, true, false};
     const int seq_len = ARRAY_SIZE(probing_sequence);
 
-    /* Set the pin as INPUT and initialize it */
     gpio_init(BOARD_A_RX);
     gpio_set_dir(BOARD_A_RX, GPIO_IN);
 
-    for (int i=0; i<seq_len; i++) {
+    for (int i = 0; i < seq_len; i++) {
         if (probing_sequence[i])
             gpio_pull_up(BOARD_A_RX);
         else
@@ -95,12 +110,12 @@ int board_autoprobe(void) {
         bool value = gpio_get(BOARD_A_RX);
         gpio_disable_pulls(BOARD_A_RX);
 
-        /* If values mismatch at any point, means IC is connected and we're board A */
+        /* If values mismatch at any point, external hardware drives GP17 -> Board A */
         if (probing_sequence[i] != value)
             return OUTPUT_A;
     }
 
-    /* If it was just reading the pull up/down in all cases, pin is floating and we're board B */
+    /* Pin floated with weak pulls in all cases -> Board B */
     return OUTPUT_B;
 }
 
@@ -236,6 +251,12 @@ void initial_setup(device_t *state) {
 
     /* Initialize UART queue */
     queue_init(&state->uart_tx_queue, sizeof(uart_packet_t), UART_QUEUE_LENGTH);
+
+    /* Initialize multicore-safe debug diagnostics queue (no-op in release builds) */
+    diag_init(state);
+
+    /* Visual role signature before tud_init so USB enumeration is not delayed */
+    diag_boot_blink(state);
 
     /* Apply the configured default for gaming mode (relative mode + switching lock) */
     state->gaming_mode = state->config.gaming_mode_default;

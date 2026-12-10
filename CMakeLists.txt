@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.6)
+cmake_minimum_required(VERSION 3.13)
 
 ## Version Configuration.
 ## Define e.g. 0.72 as major 0 and minor 72
@@ -16,9 +16,24 @@ set(PICO_BOARD "pico")
 
 ## Pico SDK Configuration
 set(PICO_SDK_FETCH_FROM_GIT off)
-set(PICO_SDK_PATH ${CMAKE_CURRENT_LIST_DIR}/pico-sdk)
+if (NOT DEFINED PICO_SDK_PATH)
+  if (DEFINED ENV{PICO_SDK_PATH} AND EXISTS "$ENV{PICO_SDK_PATH}")
+    set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
+  elseif (EXISTS "C:/tools/pico-sdk-2.3.1")
+    set(PICO_SDK_PATH "C:/tools/pico-sdk-2.3.1")
+  else()
+    set(PICO_SDK_PATH ${CMAKE_CURRENT_LIST_DIR}/pico-sdk)
+  endif()
+endif()
+if (NOT DEFINED picotool_DIR AND EXISTS "C:/tools/picotool-2.3.1/picotool")
+  set(picotool_DIR "C:/tools/picotool-2.3.1/picotool")
+endif()
 set(SRC_DIR ${CMAKE_CURRENT_LIST_DIR}/src)
-include(${PICO_SDK_PATH}/pico_sdk_import.cmake)
+if (EXISTS "${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+  include(${PICO_SDK_PATH}/external/pico_sdk_import.cmake)
+else()
+  include(${PICO_SDK_PATH}/pico_sdk_import.cmake)
+endif()
 
 ## Project Setup
 project(deskhop_project C CXX ASM)
@@ -33,7 +48,13 @@ set(CMAKE_C_FLAGS "-Ofast -Wall -mcpu=cortex-m0plus -mtune=cortex-m0plus -fstack
 pico_sdk_init()
 
 ## PIO USB Library Setup
-set(PICO_PIO_USB_DIR ${CMAKE_CURRENT_LIST_DIR}/Pico-PIO-USB)
+if (NOT DEFINED PICO_PIO_USB_DIR)
+  if (EXISTS "C:/tools/Pico-PIO-USB-0.7.3")
+    set(PICO_PIO_USB_DIR "C:/tools/Pico-PIO-USB-0.7.3")
+  else()
+    set(PICO_PIO_USB_DIR ${CMAKE_CURRENT_LIST_DIR}/Pico-PIO-USB)
+  endif()
+endif()
 
 add_library(Pico-PIO-USB STATIC
   ${PICO_PIO_USB_DIR}/src/pio_usb.c
@@ -49,7 +70,7 @@ target_link_libraries(Pico-PIO-USB PRIVATE
   hardware_pio
   hardware_dma
 )
-target_include_directories(Pico-PIO-USB PRIVATE ${PICO_PIO_USB_DIR})
+target_include_directories(Pico-PIO-USB PRIVATE ${PICO_PIO_USB_DIR}/src ${PICO_PIO_USB_DIR})
 
 ## Source Files
 set(COMMON_SOURCES
@@ -68,6 +89,7 @@ set(COMMON_SOURCES
   ${SRC_DIR}/led.c
   ${SRC_DIR}/uart.c
   ${SRC_DIR}/usb.c
+  ${SRC_DIR}/diag.c
   ${SRC_DIR}/main.c
   ${SRC_DIR}/ramdisk.c
   ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/dcd_pio_usb.c
@@ -83,6 +105,8 @@ set(COMMON_INCLUDES
 ## Library Dependencies
 set(COMMON_LINK_LIBRARIES
   pico_stdlib
+  pico_flash
+  hardware_exception
   hardware_flash
   hardware_uart
   hardware_gpio
@@ -93,6 +117,7 @@ set(COMMON_LINK_LIBRARIES
   tinyusb_host
   pico_multicore
   pico_unique_id
+  pico_bootsel_via_double_reset
   Pico-PIO-USB
 )
 set(binary deskhop)
@@ -117,12 +142,29 @@ target_compile_definitions(${binary}
     __disk_file_path__="${DISK_BIN}"
 )
 
+## Stack Hardening, RP2040-E5 GP15 Protection & Double-Reset BOOTSEL LED
+## (4 KiB SCRATCH_X/SCRATCH_Y stacks + MPU guard; disable RP2040-E5 GP15 hijack so PIO-USB D- is never glitched)
+add_definitions(
+  -DPICO_USE_STACK_GUARDS=1
+  -DPICO_STACK_SIZE=0x1000
+  -DPICO_CORE1_STACK_SIZE=0x1000
+  -DPICO_RP2040_USB_DEVICE_ENUMERATION_FIX=0
+  -DPICO_BOOTSEL_VIA_DOUBLE_RESET_ACTIVITY_LED=25
+)
+
 ## Support building a debug version
 if (DH_DEBUG)
-  add_definitions(-DDH_DEBUG)  
+  add_definitions(
+    -DDH_DEBUG
+    -DPICO_QUEUE_MAX_LEVEL=1
+  )
+  list(APPEND COMMON_LINK_LIBRARIES hardware_adc)
 endif()
 
 if (DH_DEBUG_CDC_FLASH)
+  if (NOT DH_DEBUG)
+    message(FATAL_ERROR "DH_DEBUG_CDC_FLASH=ON requires DH_DEBUG=ON (USB CDC is disabled when DH_DEBUG=OFF)")
+  endif()
   add_definitions(-DDH_DEBUG_CDC_FLASH)
 endif()
   
@@ -141,12 +183,19 @@ pico_add_extra_outputs(${binary})
 math(EXPR FIRMWARE_VERSION "${VERSION_MAJOR} * 1000 + ${VERSION_MINOR} + 100")
 
 ## Post-Build Commands
+if (TARGET picotool)
+  set(UF2_CONVERT_CMD $<TARGET_FILE:picotool> uf2 convert ${binary}.elf ${binary}.uf2 --family rp2040)
+else()
+  set(UF2_CONVERT_CMD ${CMAKE_BINARY_DIR}/elf2uf2/elf2uf2 ${binary}.elf ${binary}.uf2)
+endif()
+
 add_custom_command(
     TARGET ${binary} POST_BUILD
     COMMAND python3 ${CMAKE_SOURCE_DIR}/misc/crc32.py ${binary}.bin ${binary}.crc ${FIRMWARE_VERSION}
     COMMAND ${CMAKE_OBJCOPY} --update-section .section_metadata=${binary}.crc ${binary}.elf
     COMMAND ${CMAKE_OBJCOPY} -O binary ${binary}.elf ${binary}.bin
-    COMMAND ${CMAKE_BINARY_DIR}/elf2uf2/elf2uf2 ${binary}.elf ${binary}.uf2
+    COMMAND ${CMAKE_OBJCOPY} -O ihex ${binary}.elf ${binary}.hex
+    COMMAND ${UF2_CONVERT_CMD}
     COMMENT "Update CRC32 section to match the actual binary"  
 )
 

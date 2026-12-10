@@ -52,6 +52,14 @@
 #define MOUSE_ZOOM_SCALING_FACTOR 2
 #define NUM_SCREENS 2
 
+/* Heartbeat peer-state flags (HEARTBEAT_MSG data[3]) & auto-failover thresholds */
+#define HB_FLAG_HOST_ONLINE        (1u << 0)
+#define HB_FLAG_SWITCH_LOCK        (1u << 1)
+#define HB_FLAG_GAMING_MODE        (1u << 2)
+#define HB_FLAG_VALID              (1u << 7)
+#define PEER_OFFLINE_TICKS_LIMIT   2
+#define PEER_HB_OFFLINE_TIMEOUT_US 4000000ULL
+
 /*==============================================================================
  *  Utility Macros
  *==============================================================================*/

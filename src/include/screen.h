@@ -20,6 +20,9 @@
 #define MAX_SCREEN_COORD 32767
 #define MIN_SCREEN_COORD 0
 
+#define MIN_SCREEN_COUNT 1
+#define MAX_SCREEN_COUNT 16
+
 /*==============================================================================
  *  Data Structures
  *==============================================================================*/
