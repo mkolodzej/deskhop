@@ -25,6 +25,7 @@
  bool     read_flash_jedec_id(uint8_t out[3]);
 #endif
  void     reboot(void);
+ void     program_flash_page(uint32_t, uint8_t *);
  void     write_flash_page(uint32_t, uint8_t *);
 
  /*==============================================================================

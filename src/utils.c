@@ -53,6 +53,7 @@ uint32_t calculate_firmware_crc32(void) {
 }
 
 bool commit_staged_firmware(device_t *state, uint32_t expected_crc) {
+    static uint8_t commit_page[FLASH_PAGE_SIZE];
     const firmware_metadata_t *staged_meta =
         (const firmware_metadata_t *)(ADDR_FW_STAGING + (STAGING_IMAGE_SIZE - FLASH_SECTOR_SIZE));
     uint32_t staged_crc = calc_crc32(ADDR_FW_STAGING, STAGING_IMAGE_SIZE - FLASH_SECTOR_SIZE);
@@ -64,8 +65,8 @@ bool commit_staged_firmware(device_t *state, uint32_t expected_crc) {
     }
 
     for (uint32_t off = 0; off < STAGING_IMAGE_SIZE; off += FLASH_PAGE_SIZE) {
-        memcpy(state->page_buffer, ADDR_FW_STAGING + off, FLASH_PAGE_SIZE);
-        write_flash_page((uint32_t)ADDR_FW_RUNNING + off - XIP_BASE, state->page_buffer);
+        memcpy(commit_page, ADDR_FW_STAGING + off, FLASH_PAGE_SIZE);
+        write_flash_page((uint32_t)ADDR_FW_RUNNING + off - XIP_BASE, commit_page);
         if ((off & 0xfffu) == 0u)
             toggle_led();
     }
@@ -156,6 +157,17 @@ bool read_flash_jedec_id(uint8_t out[3]) {
     return true;
 }
 #endif
+
+void program_flash_page(uint32_t target_addr, uint8_t *buffer) {
+    /* Program a single 256-byte page assuming its 4 KB sector was already erased */
+    const flash_op_ctx_t ctx = {
+        .target_addr = target_addr,
+        .buffer = buffer,
+        .erase_sector = false,
+        .program_page = true,
+    };
+    run_flash_op(&ctx);
+}
 
 void write_flash_page(uint32_t target_addr, uint8_t *buffer) {
     /* Start of sector == first 256-byte page in a 4096 byte block */

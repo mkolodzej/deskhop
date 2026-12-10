@@ -88,8 +88,8 @@ void restore_leds(device_t *state) {
     state->onboard_led_state = onboard_led_should_be_on(state);
     gpio_put(GPIO_LED_PIN, state->onboard_led_state);
 
-    /* Light up appropriate keyboard leds (if it's connected locally) */
-    if (state->keyboard_connected) {
+    /* Light up appropriate keyboard leds safely from Core 1 (Core 0 defers to Core 1 led_sync_task) */
+    if (state->keyboard_connected && get_core_num() == 1) {
         uint8_t leds = state->keyboard_leds_desired[state->active_output];
         set_keyboard_leds(leds, state);
     }
@@ -126,7 +126,7 @@ void blink_led(device_t *state) {
 static void sync_via_rgb(device_t *state) {
     static uint8_t via_buf[VIA_RAW_EPSIZE];
 
-    if (!state->via_connected || state->fw.upgrade_in_progress)
+    if (!state->via_connected || state->fw.upgrade_in_progress || state->fw.msc_upgrade_in_progress)
         return;
 
     if (state->config.led_mode == LED_DISABLED)

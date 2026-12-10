@@ -155,7 +155,8 @@ void heartbeat_output_task(device_t *state) {
 
 #ifdef DH_DEBUG
     /* Holding the button invokes bootsel firmware upgrade (skip while XIP flash is actively read/written) */
-    if (!state->config_mode_active && !state->fw.upgrade_in_progress && is_bootsel_pressed())
+    if (!state->config_mode_active && !state->fw.upgrade_in_progress && !state->fw.msc_upgrade_in_progress &&
+        is_bootsel_pressed())
         reset_usb_boot(1 << PICO_DEFAULT_LED_PIN, 0);
 #endif
 
@@ -225,7 +226,7 @@ void process_hid_queue_task(device_t *state) {
 
 /* Task that handles staged firmware copy from peer -> FW_STAGING -> FW_RUNNING */
 void firmware_upgrade_task(device_t *state) {
-    if (!state->fw.upgrade_in_progress)
+    if (state->config_mode_active || state->fw.msc_upgrade_in_progress || !state->fw.upgrade_in_progress)
         return;
 
     /* Retry timed-out UART word requests; abort cleanly without touching running flash if peer vanishes */

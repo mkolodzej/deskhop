@@ -58,13 +58,14 @@ typedef struct {
 typedef enum { IDLE, READING_PACKET, PROCESSING_PACKET } receiver_state_t;
 
 typedef struct {
-    uint32_t address;         // Address we're requesting from the other box
+    uint32_t address;             // Address we're requesting from the other box
     uint32_t checksum;
-    uint32_t last_req_us;     // Timestamp of last REQUEST_BYTE_MSG for retry timeout
+    uint32_t last_req_us;         // Timestamp of last REQUEST_BYTE_MSG for retry timeout
     uint16_t version;
-    uint8_t retries;          // Consecutive retry count for current word
-    bool byte_done;           // Has the word been successfully transferred
-    bool upgrade_in_progress; // True if firmware transfer from the other box is in progress
+    uint8_t retries;              // Consecutive retry count for current word
+    bool byte_done;               // Has the word been successfully transferred
+    bool upgrade_in_progress;     // True if UART firmware transfer from peer is in progress (Core 1)
+    bool msc_upgrade_in_progress; // True if Config Mode DESKHOP UF2 upload is in progress (Core 0)
 } fw_upgrade_state_t;
 
 typedef struct {

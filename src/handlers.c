@@ -488,7 +488,7 @@ void handle_heartbeat_msg(uart_packet_t *packet, device_t *state) {
     if (DISABLE_FW_UPGRADE)
         return;
 
-    if (state->fw.upgrade_in_progress)
+    if (state->config_mode_active || state->fw.upgrade_in_progress || state->fw.msc_upgrade_in_progress)
         return;
 
     /* If the other board isn't running a newer version, we are done */
