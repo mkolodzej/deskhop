@@ -226,3 +226,25 @@
  * */
 
 #define ENFORCE_KEYBOARD_BOOT_PROTOCOL 0
+
+
+/**================================================== *
+ * ========  Optional QMK / VIA RGB Indicator ======= *
+ * ================================================== *
+ *
+ * Automatically detects QMK/VIA-compatible keyboards or wireless dongles
+ * exposing the standard VIA Raw HID interface (Usage Page 0xFF60, Usage 0x61)
+ * and updates their RAM-only (_noeeprom) RGB Matrix color to reflect active
+ * output / Switch Lock / Gaming Mode.
+ *
+ * Completely optional with zero extra dependencies: on any standard (non-VIA)
+ * keyboard, detection never triggers and zero VIA packets are ever sent.
+ *
+ * ENABLE_VIA_RGB_INDICATOR: [0, 1] - 1 auto-detects VIA keyboards at runtime
+ *                                  - 0 compiles out VIA RGB support completely
+ *
+ * */
+
+#ifndef ENABLE_VIA_RGB_INDICATOR
+#define ENABLE_VIA_RGB_INDICATOR 1
+#endif

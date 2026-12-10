@@ -218,12 +218,14 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
             break;
     }
 
+#if ENABLE_VIA_RGB_INDICATOR
     if (global_state.via_connected &&
         dev_addr == global_state.via_dev_addr &&
         instance == global_state.via_instance) {
         global_state.via_connected  = false;
         global_state.via_rgb_synced = false;
     }
+#endif
 
     /* Also clear the interface structure, otherwise plugging something else later
        might be a fun (and confusing) experience */
@@ -287,8 +289,10 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
         global_state.mouse_connected = true;
     }
 
-    /* Detect QMK/VIA Raw HID interface (Usage Page 0xFF60, Usage 0x61, 32-byte reports)
-       for automatic active-output / mode RGB color indicator on stock Keychron/QMK boards. */
+#if ENABLE_VIA_RGB_INDICATOR
+    /* Optional: detect QMK/VIA Raw HID interface (Usage Page 0xFF60, Usage 0x61, 32-byte reports)
+       for automatic active-output / mode RGB color indicator. Standard non-VIA keyboards simply
+       skip this block with zero runtime overhead or USB traffic. */
     if (desc_len >= 5 &&
         desc_report[0] == 0x06 && desc_report[1] == 0x60 && desc_report[2] == 0xFF &&
         desc_report[3] == 0x09 && desc_report[4] == 0x61) {
@@ -298,6 +302,7 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
         global_state.via_rgb_synced = false;
         diag_log("VIA-MOUNT dev=%u itf=%u desc=%uB", (unsigned)dev_addr, (unsigned)instance, (unsigned)desc_len);
     }
+#endif
 
     diag_on_hid_mount(dev_addr, instance, itf_protocol, desc_len,
                       iface->num_keyboards > 0, iface->mouse.is_found, iface->uses_report_id);

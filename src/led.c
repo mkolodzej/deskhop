@@ -110,7 +110,9 @@ void blink_led(device_t *state) {
     state->last_led_change = time_us_32();
 }
 
-/* VIA V3 protocol constants (QMK quantum/via.h): RAM-only _noeeprom RGB Matrix color update */
+#if ENABLE_VIA_RGB_INDICATOR
+/* Optional VIA V3 protocol constants (QMK quantum/via.h): RAM-only _noeeprom RGB Matrix update.
+   No-op unless a QMK/VIA Raw HID interface (0xFF60:0x61) was detected on mount. */
 #define VIA_RAW_EPSIZE             32u
 #define VIA_ID_CUSTOM_SET_VALUE    0x07u
 #define VIA_CH_QMK_RGB_MATRIX      0x03u
@@ -172,6 +174,11 @@ static void sync_via_rgb(device_t *state) {
                  (unsigned)hue, (unsigned)sat);
     }
 }
+#else
+static inline void sync_via_rgb(device_t *state) {
+    (void)state;
+}
+#endif
 
 void led_sync_task(device_t *state) {
     update_onboard_led(state);

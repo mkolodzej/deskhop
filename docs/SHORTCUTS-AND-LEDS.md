@@ -76,7 +76,9 @@ DeskHop drives `GP25` (`GPIO_LED_PIN`) for both steady output indication and tra
 
 ---
 
-## 4. Automatic Keychron / QMK VIA RGB Backlight Indicator (`0xFF60:0x61`)
+## 4. Optional Automatic Keychron / QMK VIA RGB Backlight Indicator (`0xFF60:0x61`)
+
+**Standard keyboards need no setup:** On any non-QMK/non-VIA keyboard, VIA detection never triggers and zero VIA USB packets are sent. To compile VIA RGB support out completely even on VIA keyboards, set `#define ENABLE_VIA_RGB_INDICATOR 0` in `src/include/user_config.h`.
 
 When a QMK/VIA-compatible keyboard or wireless dongle (including wired QMK boards or **`Keychron Link` `3434:D030`** wireless `itf=3`) is attached (`src/usb.c`), Core 1's `led_sync_task()` (`src/led.c`) automatically sends 32-byte RAM-only (`_noeeprom`, zero EEPROM wear) VIA V3 RGB Matrix color commands (`[0x07, 0x03, 0x04, hue, sat]`) whenever the active PC or mode changes (disabled if `led_mode == LED_DISABLED`):
 

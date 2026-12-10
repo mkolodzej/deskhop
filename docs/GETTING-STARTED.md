@@ -10,6 +10,7 @@ End-to-end guide to wiring, building, flashing, configuring, and troubleshooting
 
 ### Required Parts
 - **2 × RP2040 Pico-pinout boards** (official Raspberry Pi Pico or 2–16 MB RP2040 clones — **not** Pico W and **not** RP2350/Pico 2).
+- **Any standard USB or 2.4 GHz wireless keyboard and mouse** (QMK/VIA keyboards are *not* required — VIA RGB color sync is optional and auto-detected only if present).
 - **2 × USB-A female breakout sockets** (for keyboard / mouse / wireless receivers).
 - **4 × 27 Ω resistors** (series on PIO-USB `D+` and `D-` for both boards) + **2 × 4.7 µF ceramic capacitors** (≥10 V, `VBUS` to `GND` at each USB-A socket).
 - **Optional:** 2 × 100–220 Ω series resistors at the `UART0 TX` ends (`Board A GP16`, `Board B GP12`) for ringing/ESD damping.
@@ -132,7 +133,7 @@ Both boards run the **exact same `deskhop.uf2` image** (role A vs. B is detected
    - Plugging a peripheral into either board blinks **`GP25` 5 times on BOTH boards**.
    - At idle, **Board A's `GP25` LED is solid ON** (`OUTPUT_A` active) and **Board B's LED is OFF**.
    - Press **`Left Ctrl + Caps Lock`**: the solid LED swaps between Board A and Board B immediately.
-   - If you use a QMK/VIA keyboard (wired or `Keychron Link` 2.4 GHz) set to a hue-aware RGB effect (Solid / Breathing / Reactive — `Fn + Q` on Keychron), the backlight automatically changes color (**Cyan-Blue** = PC A, **Emerald Green** = PC B, **Purple** = Switch Lock, **Red** = Gaming Mode).
+   - **Optional QMK/VIA RGB:** If you use a QMK/VIA keyboard (wired or `Keychron Link` 2.4 GHz) set to a hue-aware RGB effect (Solid / Breathing / Reactive — `Fn + Q` on Keychron), the backlight automatically changes color (**Cyan-Blue** = PC A, **Emerald Green** = PC B, **Purple** = Switch Lock, **Red** = Gaming Mode). Standard non-VIA keyboards simply ignore this with zero extra USB traffic; set `#define ENABLE_VIA_RGB_INDICATOR 0` in `src/include/user_config.h` if you want to compile it out completely.
    - Move the mouse across the shared screen border (`A` right edge ↔ `B` left edge) to confirm seamless cursor switching.
 
 See **[`docs/SHORTCUTS-AND-LEDS.md`](SHORTCUTS-AND-LEDS.md)** for all 13 keyboard shortcuts and LED patterns.
