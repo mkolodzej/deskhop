@@ -2,22 +2,26 @@
 
 > [!IMPORTANT]
 > **Hardware Compatibility Notice:** This fork of [`hrvach/deskhop`](https://github.com/hrvach/deskhop) (based on `v0.80`) is customized for **two directly-wired RP2040 boards (no digital isolator)** with an asymmetric UART pinout and a `GP2` role strap.
-> **Do not flash builds from this branch onto stock isolator DeskHop PCBs, and do not flash stock upstream `.uf2` releases onto direct-wired boards** — the `UART0` TX/RX pin pairs are swapped between Board A and Board B.
+> **Do not flash builds from this repo onto stock isolator DeskHop PCBs, and do not flash stock upstream `.uf2` releases onto direct-wired boards** — the `UART0` TX/RX pin pairs are swapped between Board A and Board B.
+
+**Documentation:** **[Getting Started & Wiring Guide](docs/GETTING-STARTED.md)** · **[Keyboard Shortcuts & LED Reference](docs/SHORTCUTS-AND-LEDS.md)**
 
 ## What This Fork Adds Over Upstream `v0.80`
 
 - **Direct-wired dual-RP2040 pinout (no isolator):** Swapped `UART0` (`3,000,000` baud) + deterministic `GP2`→`GND` role strap on Board A (`src/include/pinout.h`, `src/setup.c`).
-- **Modern SDK & USB stack:** Builds against **`pico-sdk 2.3.1`**, **`TinyUSB 0.18.0`**, **`Pico-PIO-USB 0.7.3`**, and **`picotool 2.3.1`** (vendored SDK 1.5.1 kept untouched for clean upstream diffing), with `PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=0` (protects `GP15`), `PICO_USE_STACK_GUARDS=1` + 4 KiB per-core stacks, dual-core `pico_flash` (`flash_safe_execute()`), `bi_decl` firmware metadata (`picotool info -a`), and double-tap `RST` BOOTSEL (`pico_bootsel_via_double_reset` with `GP25` activity LED).
-- **Hardened staged single-board OTA:** Both Config Mode `DESKHOP` UF2 uploads (`src/ramdisk.c`) and cross-board UART sync (`src/tasks.c`, `src/handlers.c`) stage into `FW_STAGING` (`0x10040000`), verify magic `0xF00D` + CRC32, and commit atomically via `commit_staged_firmware()` (`src/utils.c`). Bump `VERSION_MINOR` in `CMakeLists.txt` and flash **only Board A** — Board B updates itself automatically over UART.
+- **Modern SDK & USB stack:** Builds cleanly against **`pico-sdk 2.3.1`**, **`TinyUSB 0.18.0`**, **`Pico-PIO-USB 0.7.3`**, and **`picotool 2.3.1`** (and falls back seamlessly to the vendored SDK 1.5.1 in CI/Docker/fresh clones), with `PICO_RP2040_USB_DEVICE_ENUMERATION_FIX=0` (protects `GP15`), `PICO_USE_STACK_GUARDS=1` + 4 KiB per-core stacks, dual-core `pico_flash` (`flash_safe_execute()`), `bi_decl` firmware metadata (`picotool info -a`), and double-tap `RST` BOOTSEL (`pico_bootsel_via_double_reset` with `GP25` activity LED).
+- **Hardened staged single-board OTA:** Both Config Mode `DESKHOP` UF2 uploads (`src/ramdisk.c`, out-of-order sector-erase safe) and cross-board UART sync (`src/tasks.c`, `src/handlers.c`) stage into `FW_STAGING` (`0x10040000`), verify magic `0xF00D` + CRC32, and commit atomically via `commit_staged_firmware()` (`src/utils.c`). Bump `VERSION_MINOR` in `CMakeLists.txt` and flash **only Board A** — Board B updates itself automatically over UART.
 - **Dynamic Windows monitor-count sync (zero-dependency, non-admin):** Normal mode (`1209:C000`, `bcdDevice=0x0102`) exposes Vendor HID `0xFF00:0x10` strictly limited to RAM-only `SET_SCREEN_COUNT_MSG` (`1..16`, defaulting to `2` screens when no host reports). Companion helper: [`tools/screen_count_sync.py`](tools/screen_count_sync.py) (event-driven, ~0% idle CPU, optional per-user `HKCU` startup).
 - **Automatic QMK / Keychron VIA RGB indicator (`0xFF60:0x61`):** Automatically detects QMK/VIA Raw HID interfaces (wired QMK keyboards or `Keychron Link` 2.4 GHz dongle) and sends RAM-only (`_noeeprom`, zero EEPROM wear) VIA V3 RGB Matrix color updates: **Cyan-Blue** (PC A), **Emerald Green** (PC B), **Purple** (Switch Lock), **Red** (Gaming Mode).
 - **Report ID-aware keyboard lock LEDs & cross-core host fix:** Correctly drives lock LEDs on Report-ID keyboards/dongles (e.g. `Keychron Link` `itf=2` Report ID `1`) as well as boot keyboards, with Core 1 as the sole TinyUSB host LED caller.
 - **Reboot state sync & host-offline auto-failover:** 1 Hz heartbeat epoch reconciliation (`active_output`, `switch_lock`, `gaming_mode`, `screen_count`) and edge-triggered failover when the active host PC sleeps or disconnects.
 - **Hardened BOOTSEL hotkeys & optional `DH_DEBUG` CDC diagnostics:** `Left Shift + Right Shift + F12 + A/B` (requires `F12`), plus an optional USB CDC diagnostic build (`-DDH_DEBUG=ON`) and Windows serial monitor [`tools/diag_monitor.py`](tools/diag_monitor.py) (**diagnostic use only — never run `DH_DEBUG` for daily use**).
 
-See **[`docs/SHORTCUTS-AND-LEDS.md`](docs/SHORTCUTS-AND-LEDS.md)** for the full hotkey table, `GP25` LED modes/blink patterns, lock LEDs, and QMK/Keychron VIA RGB behavior.
+## Quick Start
 
-### Direct-Wired Pinout Summary
+For the full walkthrough (hardware/clone caveats, Mermaid wiring diagram, Linux/macOS/Windows builds, troubleshooting, and `DH_DEBUG` commands), see **[`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md)**.
+
+### 1. Direct-Wired Pinout Summary
 
 | Wire | Board A (`OUTPUT_A`) | Board B (`OUTPUT_B`) | Signal |
 | --- | --- | --- | --- |
@@ -25,35 +29,43 @@ See **[`docs/SHORTCUTS-AND-LEDS.md`](docs/SHORTCUTS-AND-LEDS.md)** for the full 
 | **W2** | Pin 22 (`GP17`, RX) | Pin 16 (`GP12`, TX) | `UART0` B → A (`3,000,000` baud) |
 | **W3** | `GND` (Pin 23/18/3) | `GND` (Pin 18/23/3) | Common ground |
 | **S1** | Pin 4 (`GP2`) → Pin 3 (`GND`) | Pin 4 (`GP2`) open | Role strap (`LOW` = Board A) |
-| **PIO-USB** | Pin 19 (`GP14` `D+`) / Pin 20 (`GP15` `D-`) + 27 Ω series, `VBUS` (Pin 40), `GND` (Pin 18) | Same | Peripheral USB-A port |
+| **PIO-USB** | Pin 19 (`GP14` `D+`) / Pin 20 (`GP15` `D-`) + 27 Ω series, `VBUS` (Pin 40) + 4.7 µF cap, `GND` (Pin 18) | Same | Peripheral USB-A port |
 
 > [!WARNING]
-> **Never connect `VBUS`, `VSYS`, or `3V3` between Board A and Board B.** Each RP2040 must be powered exclusively by its own host PC's USB data cable, with both PCs plugged into the same grounded AC outlet/power strip.
+> **Never connect `VBUS`, `VSYS`, or `3V3` between Board A and Board B.** Each RP2040 must be powered exclusively by its own host PC's USB data cable, with both PCs plugged into the same grounded AC outlet/power strip. Use RP2040 Pico-pinout boards (**not** Pico W), wire by silkscreen label, and use a USB-A-to-USB-C cable if a budget USB-C clone won't power on over USB-C-to-USB-C.
 
-### Building This Fork & Companion Tools
+### 2. Build & Flash
 
 ```powershell
-# Release firmware -> build/deskhop.uf2 (daily use)
+# Windows (MinGW Makefiles) — Release firmware -> build/deskhop.uf2 (daily use)
 cmake -G "MinGW Makefiles" -S . -B build -DDH_DEBUG=OFF -DDH_DEBUG_CDC_FLASH=OFF
 cmake --build build -j 8
 
-# Optional diagnostic firmware -> build-debug/deskhop.uf2 (bench debugging only; never daily use)
-cmake -G "MinGW Makefiles" -S . -B build-debug -DDH_DEBUG=ON -DDH_DEBUG_CDC_FLASH=ON
-cmake --build build-debug -j 8
+# Linux / macOS — Release firmware -> build/deskhop.uf2
+# cmake -S . -B build -DDH_DEBUG=OFF -DDH_DEBUG_CDC_FLASH=OFF && cmake --build build -j
 
 # Inspect binary info or flash a BOOTSEL board via picotool 2.3.1
 picotool info -a build/deskhop.uf2
 picotool load -v -x build/deskhop.uf2
-
-# Dynamic Windows monitor-count sync (non-admin, stdlib only)
-python tools/screen_count_sync.py --status
-python tools/screen_count_sync.py --install-startup
-
-# Live USB CDC diagnostic monitor (for DH_DEBUG builds only)
-python tools/diag_monitor.py
 ```
 
-*(Override `PICO_SDK_PATH` and `PICO_PIO_USB_DIR` via CMake `-D` flags or environment variables if your SDK/library paths differ from the defaults in `CMakeLists.txt`.)*
+*(Override `PICO_SDK_PATH`, `PICO_PIO_USB_DIR`, or `picotool_DIR` via CMake `-D` flags or environment variables; otherwise `CMakeLists.txt` falls back to the vendored SDK 1.5.1. Pre-built CI `.uf2` artifacts are also available on the [Actions tab](https://github.com/mkolodzej/deskhop/actions).)*
+
+### 3. First Boot, Multi-Monitor Sync & Future Updates
+
+1. **First-time flash:** Flash the same `build/deskhop.uf2` onto **both** Board A and Board B, then press **`Right Shift + F12 + D`** once to wipe any stale flash config and load Windows + 2-screen defaults.
+2. **Dynamic Windows monitor count (run on each Windows PC, no admin required):**
+   ```powershell
+   python tools/screen_count_sync.py --status
+   python tools/screen_count_sync.py --install-startup
+   ```
+3. **Future updates (single-board OTA):** Bump `VERSION_MINOR` in `CMakeLists.txt`, rebuild, and flash **only Board A** (via `Left Ctrl + Right Shift + C + O` `DESKHOP` drive, `Left Shift + Right Shift + F12 + A`, or double-tap `RST`); Board B pulls, verifies CRC32+`0xF00D`, commits, and reboots automatically over UART.
+4. **Optional bench diagnostics (`DH_DEBUG` — never for daily use):**
+   ```powershell
+   cmake -G "MinGW Makefiles" -S . -B build-debug -DDH_DEBUG=ON -DDH_DEBUG_CDC_FLASH=ON
+   cmake --build build-debug -j 8
+   python tools/diag_monitor.py
+   ```
 
 ---
 

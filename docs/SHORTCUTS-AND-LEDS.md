@@ -1,6 +1,8 @@
 # DeskHop Keyboard Shortcuts & LED Behavior Reference
 
-Verified directly against this fork's `directwire-v0.80` firmware (`src/keyboard.c`, `src/handlers.c`, `src/led.c`, `src/tasks.c`, `src/usb.c`, `src/utils.c`, `src/ramdisk.c`, `src/diag.c`, `src/include/user_config.h`, `src/defaults.c`).
+Verified directly against this fork's `main` firmware (`src/keyboard.c`, `src/handlers.c`, `src/led.c`, `src/tasks.c`, `src/usb.c`, `src/utils.c`, `src/ramdisk.c`, `src/diag.c`, `src/include/user_config.h`, `src/defaults.c`).
+
+**Related Docs:** [README](../README.md) · [Getting Started & Wiring Guide](GETTING-STARTED.md)
 
 ---
 
