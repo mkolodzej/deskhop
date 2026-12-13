@@ -161,10 +161,10 @@ python tools/screen_count_sync.py --once -v
 python tools/screen_count_sync.py --install-startup
 
 # 4. Start it right now in the background (or log out/in)
-Start-Process pythonw -ArgumentList "$PWD\tools\screen_count_sync.py"
+python tools/screen_count_sync.py --start
 ```
 
-To remove auto-start later: `python tools/screen_count_sync.py --uninstall-startup`.
+To stop a running daemon or remove auto-start later: `python tools/screen_count_sync.py --stop` and `python tools/screen_count_sync.py --uninstall-startup`. Logs and PID state live under `%LOCALAPPDATA%\DeskHop\`.
 
 ### Screen Height Alignment & WebHID Config Mode
 - **Mismatched monitor heights:** Park the cursor on the larger monitor at the top/bottom edge of the smaller monitor and press **`Right Shift + F12 + Y`** to save the Y offset to flash.
@@ -191,7 +191,7 @@ Once both boards are running this firmware, you **only need to flash Board A** f
 | Symptom | Likely Cause & Fix |
 | --- | --- |
 | Board won't power on with USB-C cable | Clone omits 5.1 kΩ `CC1`/`CC2` resistors — switch to a **USB-A-to-USB-C** data cable. |
-| Mouse won't reach 2nd monitor on Windows | Press **`Right Shift + F12 + D`** to wipe stale flash config (`OS=MACOS/LINUX` or `screen_count=1`), verify `python tools/screen_count_sync.py --status`, or press **`Left Ctrl + Right Shift + G`** (Gaming Mode) to test pure relative passthrough. |
+| Mouse won't reach 2nd monitor on Windows | Check Output A/B screen sides (`A.pos` / `B.pos`) in WebHID Config Mode (`Left Ctrl + Right Shift + C + O`): DeskHop only transitions to a 2nd monitor on the edge **away** from the PC-to-PC border (default is `A=RIGHT, B=LEFT`; if PC A's 2nd monitor is to the **left** of its primary, set `A=LEFT, B=RIGHT`). Also verify `python tools/screen_count_sync.py --status`, wipe stale flash config (`Right Shift + F12 + D`) if `OS` is wrong, or press **`Left Ctrl + Right Shift + G`** (Gaming Mode) to test pure relative passthrough. |
 | Keyboard completely unresponsive or hotkeys ignored | Check wireless mode switch (`G` / 2.4 GHz vs `BT` Bluetooth or wired), verify `Win` OS toggle (`F12` vs media key), and remember left/right modifiers are distinct (`Left Ctrl` ≠ `Right Ctrl`). |
 | QMK / Keychron VIA RGB doesn't change color | Put keyboard on a hue-aware RGB effect (Solid Color, Breathing, or Reactive — `Fn + Q` on Keychron) and verify `config.led_mode != LED_DISABLED`. |
 | Boards don't communicate (only one board blinks on plug-in) | Check `W1` (`A GP16 → B GP13`), `W2` (`B GP12 → A GP17`), common `GND` (`W3`), and `GP2 → GND` on Board A **only**. For logic analyzers, set baud to **`3,000,000` 8N1** (clamped from 48 MHz `clk_peri`). |

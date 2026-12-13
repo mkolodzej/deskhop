@@ -19,7 +19,9 @@ import argparse
 import ctypes
 from ctypes import wintypes
 import os
+from pathlib import Path
 import signal
+import subprocess
 import sys
 import time
 import winreg
@@ -46,6 +48,10 @@ MAX_SCREEN_COUNT = 16
 
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_NAME = "DeskHopScreenCountSync"
+MUTEX_NAME = "Local\\DeskHopScreenCountSync"
+WINDOW_TITLE = "DeskHopScreenCountSync_HiddenWindow"
+LOG_MAX_BYTES = 65536
+LOG_KEEP_BYTES = 32768
 
 # ---------------------------------------------------------------------------
 # Win32 / SetupAPI / HID ctypes definitions (explicit 64-bit safe signatures)
@@ -66,6 +72,8 @@ GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
 FILE_SHARE_WRITE = 0x00000002
 OPEN_EXISTING = 3
+SYNCHRONIZE = 0x00100000
+ERROR_ALREADY_EXISTS = 183
 
 DIGCF_PRESENT = 0x00000002
 DIGCF_DEVICEINTERFACE = 0x00000010
@@ -74,6 +82,7 @@ ERROR_NO_MORE_ITEMS = 259
 HIDP_STATUS_SUCCESS = 0x00110000
 
 WM_DESTROY = 0x0002
+WM_CLOSE = 0x0010
 WM_TIMER = 0x0113
 WM_DISPLAYCHANGE = 0x007E
 WM_POWERBROADCAST = 0x0218
@@ -90,8 +99,11 @@ PBT_APMRESUMESUSPEND = 0x0007
 
 TIMER_DEBOUNCE_ID = 1
 TIMER_RETRY_ID = 2
+TIMER_POLL_ID = 3
 DEBOUNCE_MS = 350
+RESUME_DEBOUNCE_MS = 1000
 RETRY_MS = 10000
+POLL_MS = 3000
 
 
 class GUID(ctypes.Structure):
@@ -185,6 +197,12 @@ kernel32.CloseHandle.argtypes = [HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateMutexW.restype = HANDLE
+kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.OpenMutexW.restype = HANDLE
+kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+kernel32.LocalFree.restype = wintypes.HLOCAL
 
 # hid
 hid.HidD_GetHidGuid.argtypes = [ctypes.POINTER(GUID)]
@@ -250,6 +268,8 @@ user32.RegisterDeviceNotificationW.argtypes = [wintypes.HANDLE, ctypes.c_void_p,
 user32.RegisterDeviceNotificationW.restype = ctypes.c_void_p
 user32.UnregisterDeviceNotification.argtypes = [ctypes.c_void_p]
 user32.UnregisterDeviceNotification.restype = wintypes.BOOL
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowW.restype = wintypes.HWND
 
 
 # ---------------------------------------------------------------------------
@@ -431,44 +451,259 @@ def send_screen_count(dev: DeskHopDevice, count: int) -> Tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------
-# Per-user (non-admin) Windows startup registration via HKCU\...\Run
+# Per-user (non-admin) Windows startup registration & runtime state paths
 # ---------------------------------------------------------------------------
+def _interactive_user_context() -> Tuple[int, str, Path, str]:
+    """Resolve (reg_hive, subkey_prefix, local_appdata, label) for the interactive desktop user.
+
+    Under normal non-admin execution (including IT-locked PCs), USERNAME matches the WTS
+    interactive user and this uses HKEY_CURRENT_USER directly without touching HKLM/HKU.
+    Under Windows 11 Administrator Protection (TypeOfAdminApprovalMode=2), elevated shells
+    run under a shadow-admin account (e.g. ADMIN_<user>) whose HKCU never executes at login;
+    in that case we resolve the interactive desktop user's SID in HKEY_USERS.
+    """
+    current_user = os.environ.get("USERNAME", "")
+    fallback_local = Path(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"))
+    try:
+        wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
+        wtsapi32.WTSQuerySessionInformationW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD),
+        ]
+        wtsapi32.WTSQuerySessionInformationW.restype = wintypes.BOOL
+        wtsapi32.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+        wtsapi32.WTSFreeMemory.restype = None
+
+        buf = ctypes.c_void_p()
+        bytes_ret = wintypes.DWORD(0)
+        wts_user = ""
+        # WTS_CURRENT_SESSION = 0xFFFFFFFF, WTSUserName = 5
+        if wtsapi32.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 5, ctypes.byref(buf), ctypes.byref(bytes_ret)) and buf.value:
+            try:
+                wts_user = ctypes.wstring_at(buf.value)
+            finally:
+                wtsapi32.WTSFreeMemory(buf)
+
+        if not wts_user or wts_user.lower() == current_user.lower():
+            return (winreg.HKEY_CURRENT_USER, "", fallback_local, f"HKCU ({current_user or 'current'})")
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi32.LookupAccountNameW.argtypes = [
+            wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+        ]
+        advapi32.LookupAccountNameW.restype = wintypes.BOOL
+        advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+
+        sid_size = wintypes.DWORD(0)
+        dom_size = wintypes.DWORD(0)
+        sid_use = wintypes.DWORD(0)
+        advapi32.LookupAccountNameW(None, wts_user, None, ctypes.byref(sid_size), None, ctypes.byref(dom_size), ctypes.byref(sid_use))
+        if sid_size.value == 0:
+            return (winreg.HKEY_CURRENT_USER, "", fallback_local, f"HKCU ({current_user or 'current'})")
+
+        sid_buf = ctypes.create_string_buffer(sid_size.value)
+        dom_buf = ctypes.create_unicode_buffer(max(dom_size.value, 1))
+        if not advapi32.LookupAccountNameW(
+            None, wts_user, sid_buf, ctypes.byref(sid_size), dom_buf, ctypes.byref(dom_size), ctypes.byref(sid_use)
+        ):
+            return (winreg.HKEY_CURRENT_USER, "", fallback_local, f"HKCU ({current_user or 'current'})")
+
+        str_sid_ptr = ctypes.c_void_p()
+        if not advapi32.ConvertSidToStringSidW(sid_buf, ctypes.byref(str_sid_ptr)) or not str_sid_ptr.value:
+            return (winreg.HKEY_CURRENT_USER, "", fallback_local, f"HKCU ({current_user or 'current'})")
+        try:
+            sid_str = ctypes.wstring_at(str_sid_ptr.value)
+        finally:
+            kernel32.LocalFree(str_sid_ptr)
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            rf"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid_str}",
+        ) as k:
+            profile_path, _ = winreg.QueryValueEx(k, "ProfileImagePath")
+        local_dir = Path(os.path.expandvars(str(profile_path))) / "AppData" / "Local"
+        with winreg.OpenKey(winreg.HKEY_USERS, sid_str, 0, winreg.KEY_READ):
+            pass
+        return (winreg.HKEY_USERS, f"{sid_str}\\", local_dir, f"HKU\\{sid_str} ({wts_user})")
+    except OSError:
+        return (winreg.HKEY_CURRENT_USER, "", fallback_local, f"HKCU ({current_user or 'current'})")
+
+
+def _state_dir() -> Path:
+    _, _, local_appdata, _ = _interactive_user_context()
+    return local_appdata / "DeskHop"
+
+
+def _log_file() -> Path:
+    return _state_dir() / "screen_count_sync.log"
+
+
+def _pid_file() -> Path:
+    return _state_dir() / "screen_count_sync.pid"
+
+
+def _append_log(line: str) -> None:
+    try:
+        path = _log_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > LOG_MAX_BYTES:
+            tail = path.read_bytes()[-LOG_KEEP_BYTES:]
+            nl = tail.find(b"\n")
+            if nl != -1:
+                tail = tail[nl + 1:]
+            path.write_bytes(tail)
+        with path.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _read_last_log_line() -> Optional[str]:
+    try:
+        path = _log_file()
+        if not path.exists():
+            return None
+        lines = [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        return lines[-1] if lines else None
+    except OSError:
+        return None
+
+
 def _pythonw_executable() -> str:
-    exe = sys.executable
-    if exe.lower().endswith("python.exe"):
-        candidate = exe[:-10] + "pythonw.exe"
+    """Resolve base Python's pythonw.exe so startup never pins a disposable project .venv."""
+    candidates = [
+        os.path.join(sys.base_prefix, "pythonw.exe"),
+        os.path.join(os.path.dirname(sys.executable), "pythonw.exe"),
+        os.path.join(sys.base_prefix, "python.exe"),
+    ]
+    for candidate in candidates:
         if os.path.exists(candidate):
-            return candidate
-    return exe
+            return os.path.abspath(candidate)
+    return os.path.abspath(sys.executable)
 
 
-def install_startup(serial_filter: Optional[str]) -> str:
-    script_path = os.path.abspath(__file__)
+def install_startup(serial_filter: Optional[str]) -> Tuple[str, str]:
+    script_path = str(Path(__file__).resolve())
     pyw = _pythonw_executable()
     cmd = f'"{pyw}" "{script_path}"'
     if serial_filter:
         cmd += f" --serial {serial_filter}"
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+    hive, prefix, _, label = _interactive_user_context()
+    with winreg.OpenKey(hive, f"{prefix}{RUN_REG_PATH}", 0, winreg.KEY_SET_VALUE) as key:
         winreg.SetValueEx(key, RUN_REG_NAME, 0, winreg.REG_SZ, cmd)
-    return cmd
+    # If invoked elevated under a shadow-admin account, remove any stray shadow HKCU entry
+    if hive != winreg.HKEY_CURRENT_USER:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, RUN_REG_NAME)
+        except OSError:
+            pass
+    return cmd, label
 
 
 def uninstall_startup() -> bool:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
-            winreg.DeleteValue(key, RUN_REG_NAME)
-        return True
-    except FileNotFoundError:
-        return False
+    removed = False
+    hive, prefix, _, _ = _interactive_user_context()
+    targets = [(hive, f"{prefix}{RUN_REG_PATH}")]
+    if hive != winreg.HKEY_CURRENT_USER:
+        targets.append((winreg.HKEY_CURRENT_USER, RUN_REG_PATH))
+    for h, subkey in targets:
+        try:
+            with winreg.OpenKey(h, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, RUN_REG_NAME)
+            removed = True
+        except FileNotFoundError:
+            pass
+    return removed
 
 
-def get_startup_entry() -> Optional[str]:
+def get_startup_entry() -> Tuple[Optional[str], str]:
+    hive, prefix, _, label = _interactive_user_context()
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_QUERY_VALUE) as key:
+        with winreg.OpenKey(hive, f"{prefix}{RUN_REG_PATH}", 0, winreg.KEY_QUERY_VALUE) as key:
             val, _ = winreg.QueryValueEx(key, RUN_REG_NAME)
-            return str(val)
+            return str(val), label
     except FileNotFoundError:
-        return None
+        return None, label
+
+
+def is_daemon_running() -> Tuple[bool, Optional[int]]:
+    h = kernel32.OpenMutexW(SYNCHRONIZE, False, MUTEX_NAME)
+    if not h:
+        return False, None
+    kernel32.CloseHandle(h)
+    pid: Optional[int] = None
+    try:
+        raw = _pid_file().read_text(encoding="utf-8").strip()
+        if raw.isdigit():
+            pid = int(raw)
+    except OSError:
+        pass
+    return True, pid
+
+
+def start_daemon(serial_filter: Optional[str]) -> Tuple[bool, str]:
+    running, pid = is_daemon_running()
+    if running:
+        return True, f"already running (pid={pid or 'unknown'})"
+
+    script_path = str(Path(__file__).resolve())
+    pyw = _pythonw_executable()
+    cmd = [pyw, script_path]
+    if serial_filter:
+        cmd.extend(["--serial", serial_filter])
+
+    creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=creationflags,
+    )
+
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        running, pid = is_daemon_running()
+        if running:
+            return True, f"started (pid={pid or 'unknown'})"
+        time.sleep(0.1)
+    return False, f"spawned via {pyw}, but daemon mutex did not appear within 3 s (check {_log_file()})"
+
+
+def stop_daemon() -> Tuple[bool, str]:
+    running, pid = is_daemon_running()
+    if not running:
+        return True, "not running"
+
+    hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+    if not hwnd:
+        return False, f"daemon mutex is held (pid={pid or 'unknown'}), but hidden window was not found"
+
+    user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        still_running, _ = is_daemon_running()
+        if not still_running:
+            return True, f"stopped (was pid={pid or 'unknown'})"
+        time.sleep(0.1)
+    return False, f"sent WM_CLOSE to pid={pid or 'unknown'}, but daemon is still running"
+
+
+def _device_broadcast_name(lparam: int) -> str:
+    if not lparam:
+        return ""
+    try:
+        dev_type = ctypes.c_uint32.from_address(lparam + 4).value
+        if dev_type != DBT_DEVTYP_DEVICEINTERFACE:
+            return ""
+        name_offset = DEV_BROADCAST_DEVICEINTERFACE_W.dbcc_name.offset
+        return ctypes.wstring_at(lparam + name_offset)
+    except (ValueError, OSError):
+        return ""
 
 
 # ---------------------------------------------------------------------------
@@ -481,85 +716,142 @@ class DisplaySyncDaemon:
         self.dry_run = dry_run
         self.hwnd: Optional[int] = None
         self.dev_notify = None
+        self._mutex: Optional[int] = None
         self.last_count: Optional[int] = None
         self.last_paths: Tuple[str, ...] = ()
+        self._pending_reason: str = "timer"
+        self._pending_force: bool = False
         self._wndproc_ref = WNDPROC(self._wndproc)
 
     def _log(self, msg: str) -> None:
-        if self.verbose:
-            ts = time.strftime("%H:%M:%S")
-            print(f"[{ts}] {msg}", flush=True)
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        line = f"[{ts}] [pid={os.getpid()}] {msg}"
+        _append_log(line)
+        if self.verbose and sys.stdout is not None:
+            print(line, flush=True)
 
     def sync_now(self, reason: str, force: bool = False) -> None:
-        count = get_active_monitor_count()
-        devices = discover_deskhop_vendor_devices(self.serial_filter)
-        paths = tuple(sorted(d.path for d in devices))
+        try:
+            count = get_active_monitor_count()
+            devices = discover_deskhop_vendor_devices(self.serial_filter)
+            paths = tuple(sorted(d.path for d in devices))
 
-        if not devices:
-            if force or self.last_paths:
-                self._log(f"{reason}: monitors={count}, no DeskHop Vendor HID (1209:C000 FF00:10) found")
-            self.last_paths = ()
+            if not devices:
+                if force or self.last_paths:
+                    self._log(f"{reason}: monitors={count}, no DeskHop Vendor HID (1209:C000 FF00:10) found")
+                self.last_paths = ()
+                if self.hwnd:
+                    user32.SetTimer(self.hwnd, TIMER_RETRY_ID, RETRY_MS, None)
+                return
+
+            if self.hwnd:
+                user32.KillTimer(self.hwnd, TIMER_RETRY_ID)
+
+            if not force and count == self.last_count and paths == self.last_paths:
+                return
+
+            all_ok = True
+            for dev in devices:
+                if self.dry_run:
+                    self._log(f"{reason}: [dry-run] would send screen_count={count} to {dev.serial or dev.path}")
+                    continue
+                ok, detail = send_screen_count(dev, count)
+                if not ok:
+                    all_ok = False
+                status = "OK" if ok else f"FAIL ({detail})"
+                self._log(
+                    f"{reason}: screen_count={count} -> serial={dev.serial or 'unknown'} "
+                    f"bcd=0x{dev.bcd_device:04x} [{status}]"
+                )
+
+            if all_ok:
+                self.last_count = count
+                self.last_paths = paths
+            elif self.hwnd:
+                user32.SetTimer(self.hwnd, TIMER_RETRY_ID, RETRY_MS, None)
+        except Exception as exc:
+            self._log(f"{reason}: error during sync: {type(exc).__name__}: {exc}")
             if self.hwnd:
                 user32.SetTimer(self.hwnd, TIMER_RETRY_ID, RETRY_MS, None)
-            return
 
-        if self.hwnd:
-            user32.KillTimer(self.hwnd, TIMER_RETRY_ID)
-
-        if not force and count == self.last_count and paths == self.last_paths:
-            return
-
-        all_ok = True
-        for dev in devices:
-            if self.dry_run:
-                self._log(f"{reason}: [dry-run] would send screen_count={count} to {dev.serial or dev.path}")
-                continue
-            ok, detail = send_screen_count(dev, count)
-            if not ok:
-                all_ok = False
-            status = "OK" if ok else f"FAIL ({detail})"
-            self._log(
-                f"{reason}: screen_count={count} -> serial={dev.serial or 'unknown'} "
-                f"bcd=0x{dev.bcd_device:04x} [{status}]"
-            )
-
-        if all_ok:
-            self.last_count = count
-            self.last_paths = paths
-        elif self.hwnd:
-            user32.SetTimer(self.hwnd, TIMER_RETRY_ID, RETRY_MS, None)
-
-    def _schedule_sync(self, reason: str) -> None:
+    def _schedule_sync(self, reason: str, force: bool = False, delay_ms: int = DEBOUNCE_MS) -> None:
         self._pending_reason = reason
+        if force:
+            self._pending_force = True
         if self.hwnd:
-            user32.SetTimer(self.hwnd, TIMER_DEBOUNCE_ID, DEBOUNCE_MS, None)
+            user32.SetTimer(self.hwnd, TIMER_DEBOUNCE_ID, delay_ms, None)
+
+    def _poll_display_change(self) -> None:
+        try:
+            count = get_active_monitor_count()
+        except OSError:
+            return
+        if count != self.last_count or not self.last_paths:
+            self.sync_now("poll")
 
     def _wndproc(self, hwnd, msg, wparam, lparam):
-        if msg == WM_DISPLAYCHANGE:
-            self._schedule_sync("WM_DISPLAYCHANGE")
-            return 0
-        if msg == WM_DEVICECHANGE:
-            if wparam in (DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DBT_DEVNODES_CHANGED):
-                self._schedule_sync(f"WM_DEVICECHANGE(0x{wparam:x})")
-            return 0
-        if msg == WM_POWERBROADCAST:
-            if wparam in (PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND):
-                self._schedule_sync("WM_POWERBROADCAST")
-            return 0
-        if msg == WM_TIMER:
-            if wparam == TIMER_DEBOUNCE_ID:
-                user32.KillTimer(hwnd, TIMER_DEBOUNCE_ID)
-                self.sync_now(getattr(self, "_pending_reason", "timer"))
+        try:
+            if msg == WM_DISPLAYCHANGE:
+                self._schedule_sync("WM_DISPLAYCHANGE")
                 return 0
-            if wparam == TIMER_RETRY_ID:
-                self.sync_now("retry")
+            if msg == WM_DEVICECHANGE:
+                if wparam == DBT_DEVICEARRIVAL:
+                    name = _device_broadcast_name(lparam).lower()
+                    is_deskhop = (not name) or ("vid_1209&pid_c000" in name)
+                    self._schedule_sync("WM_DEVICECHANGE(arrival)", force=is_deskhop)
+                elif wparam == DBT_DEVICEREMOVECOMPLETE:
+                    name = _device_broadcast_name(lparam).lower()
+                    if (not name) or ("vid_1209&pid_c000" in name):
+                        self.last_paths = ()
+                    self._schedule_sync("WM_DEVICECHANGE(remove)")
+                elif wparam == DBT_DEVNODES_CHANGED:
+                    self._schedule_sync("WM_DEVICECHANGE(devnodes)")
                 return 0
-        if msg == WM_DESTROY:
-            user32.PostQuitMessage(0)
-            return 0
+            if msg == WM_POWERBROADCAST:
+                if wparam in (PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND):
+                    self._schedule_sync("WM_POWERBROADCAST", force=True, delay_ms=RESUME_DEBOUNCE_MS)
+                return 0
+            if msg == WM_TIMER:
+                if wparam == TIMER_DEBOUNCE_ID:
+                    user32.KillTimer(hwnd, TIMER_DEBOUNCE_ID)
+                    reason = self._pending_reason
+                    force = self._pending_force
+                    self._pending_force = False
+                    self.sync_now(reason, force=force)
+                    return 0
+                if wparam == TIMER_RETRY_ID:
+                    self.sync_now("retry")
+                    return 0
+                if wparam == TIMER_POLL_ID:
+                    self._poll_display_change()
+                    return 0
+            if msg == WM_CLOSE:
+                user32.DestroyWindow(hwnd)
+                return 0
+            if msg == WM_DESTROY:
+                user32.PostQuitMessage(0)
+                return 0
+        except Exception as exc:
+            self._log(f"_wndproc error (msg=0x{msg:x}): {type(exc).__name__}: {exc}")
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
     def run(self) -> None:
+        mutex = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+        if not mutex:
+            raise OSError(ctypes.get_last_error(), "CreateMutexW failed")
+        if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+            kernel32.CloseHandle(mutex)
+            self._log("Another DeskHop screen_count sync daemon is already running; exiting.")
+            return
+        self._mutex = mutex
+
+        pid_path = _pid_file()
+        try:
+            pid_path.parent.mkdir(parents=True, exist_ok=True)
+            pid_path.write_text(str(os.getpid()), encoding="utf-8")
+        except OSError:
+            pass
+
         hinst = kernel32.GetModuleHandleW(None)
         cls_name = f"DeskHopScreenCountSync_{os.getpid()}"
 
@@ -569,11 +861,15 @@ class DisplaySyncDaemon:
         wc.hInstance = hinst
         wc.lpszClassName = cls_name
         if not user32.RegisterClassExW(ctypes.byref(wc)):
+            kernel32.CloseHandle(mutex)
+            self._mutex = None
             raise OSError(ctypes.get_last_error(), "RegisterClassExW failed")
 
         # Must be a hidden top-level window (NOT HWND_MESSAGE) to receive WM_DISPLAYCHANGE broadcasts
-        hwnd = user32.CreateWindowExW(0, cls_name, cls_name, 0, 0, 0, 0, 0, None, None, hinst, None)
+        hwnd = user32.CreateWindowExW(0, cls_name, WINDOW_TITLE, 0, 0, 0, 0, 0, None, None, hinst, None)
         if not hwnd:
+            kernel32.CloseHandle(mutex)
+            self._mutex = None
             raise OSError(ctypes.get_last_error(), "CreateWindowExW failed")
         self.hwnd = hwnd
 
@@ -585,14 +881,15 @@ class DisplaySyncDaemon:
         self.dev_notify = user32.RegisterDeviceNotificationW(
             hwnd, ctypes.byref(flt), DEVICE_NOTIFY_WINDOW_HANDLE
         )
+        user32.SetTimer(hwnd, TIMER_POLL_ID, POLL_MS, None)
 
         def _handle_sigint(_sig, _frame):
             if self.hwnd:
-                user32.PostMessageW(self.hwnd, WM_DESTROY, 0, 0)
+                user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
 
         signal.signal(signal.SIGINT, _handle_sigint)
 
-        self._log("DeskHop screen_count sync started (event-driven, non-admin)")
+        self._log("DeskHop screen_count sync started (event-driven + 3s display poll, non-admin)")
         self.sync_now("startup", force=True)
 
         msg = wintypes.MSG()
@@ -601,11 +898,25 @@ class DisplaySyncDaemon:
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
         finally:
+            self._log("DeskHop screen_count sync stopping")
+            if self.hwnd:
+                user32.KillTimer(self.hwnd, TIMER_DEBOUNCE_ID)
+                user32.KillTimer(self.hwnd, TIMER_RETRY_ID)
+                user32.KillTimer(self.hwnd, TIMER_POLL_ID)
             if self.dev_notify:
                 user32.UnregisterDeviceNotification(self.dev_notify)
+                self.dev_notify = None
             if self.hwnd:
                 user32.DestroyWindow(self.hwnd)
                 self.hwnd = None
+            try:
+                if pid_path.exists() and pid_path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                    pid_path.unlink()
+            except OSError:
+                pass
+            if self._mutex:
+                kernel32.CloseHandle(self._mutex)
+                self._mutex = None
 
 
 def main() -> int:
@@ -616,31 +927,57 @@ def main() -> int:
     ap.add_argument("--count", type=int, default=None, help="Override monitor count (1..16) with --once")
     ap.add_argument("--serial", type=str, default=None, help="Only target a specific DeskHop board serial (hex)")
     ap.add_argument("--dry-run", action="store_true", help="Discover monitors & DeskHop devices without sending")
-    ap.add_argument("--status", action="store_true", help="Print monitor count, DeskHop devices, and HKCU startup status")
+    ap.add_argument("--status", action="store_true", help="Print monitor count, DeskHop devices, daemon state, and HKCU startup")
     ap.add_argument("--install-startup", action="store_true", help="Register per-user HKCU Run entry (no admin)")
     ap.add_argument("--uninstall-startup", action="store_true", help="Remove per-user HKCU Run entry")
-    ap.add_argument("-v", "--verbose", action="store_true", help="Log sync events to stdout")
+    ap.add_argument("--start", action="store_true", help="Start background daemon via pythonw.exe and verify it is alive")
+    ap.add_argument("--stop", action="store_true", help="Stop running background daemon cleanly")
+    ap.add_argument("-v", "--verbose", action="store_true", help="Log sync events to stdout (in addition to log file)")
     args = ap.parse_args()
 
-    if args.install_startup:
-        cmd = install_startup(args.serial)
-        print(f"Installed per-user startup entry (HKCU\\{RUN_REG_PATH}\\{RUN_REG_NAME}):\n  {cmd}")
-        return 0
+    if args.stop:
+        ok, detail = stop_daemon()
+        print(f"Daemon stop: {detail}")
+        if not ok:
+            return 1
+        if not (args.start or args.install_startup or args.uninstall_startup or args.status):
+            return 0
 
     if args.uninstall_startup:
         removed = uninstall_startup()
         print("Removed per-user startup entry." if removed else "No startup entry was installed.")
-        return 0
+        if not (args.start or args.status):
+            return 0
+
+    if args.install_startup:
+        cmd, label = install_startup(args.serial)
+        print(f"Installed per-user startup entry ({label}\\{RUN_REG_PATH}\\{RUN_REG_NAME}):\n  {cmd}")
+        if not (args.start or args.status):
+            return 0
+
+    if args.start:
+        ok, detail = start_daemon(args.serial)
+        print(f"Daemon start: {detail}")
+        if not ok:
+            return 1
+        if not args.status:
+            return 0
 
     if args.status:
         count = get_active_monitor_count()
         devs = discover_deskhop_vendor_devices(args.serial)
-        entry = get_startup_entry()
+        entry, label = get_startup_entry()
+        running, pid = is_daemon_running()
+        last_log = _read_last_log_line()
         print(f"Active Windows monitors: {count}")
         print(f"DeskHop Vendor HID devices (1209:C000 FF00:10): {len(devs)}")
         for d in devs:
             print(f"  - serial={d.serial or 'unknown'} bcdDevice=0x{d.bcd_device:04x} outLen={d.out_report_len}")
-        print(f"Per-user HKCU startup: {entry or 'not installed'}")
+        print(f"Daemon running: {'yes (pid=' + str(pid or 'unknown') + ')' if running else 'NO'}")
+        print(f"Per-user startup ({label}): {entry or 'not installed'}")
+        print(f"Log file: {_log_file()}")
+        if last_log:
+            print(f"Last log: {last_log}")
         return 0
 
     if args.once or args.count is not None:
